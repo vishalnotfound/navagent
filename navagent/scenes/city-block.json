@@ -1,0 +1,20 @@
+{
+  "id": "City block",
+  "bounds": {"min": [0, 0, 0], "max": [120, 90, 60]},
+  "start": [6, 45, 2],
+  "goal": [114, 45, 2],
+  "max_altitude": 50,
+  "max_distance": 260,
+  "clearance": 3,
+  "preference": "shortest",
+  "obstacles": [
+    {"id": "Tower", "min": [48, 34, 0], "max": [68, 56, 46]},
+    {"id": "Offices", "min": [18, 52, 0], "max": [38, 74, 28]},
+    {"id": "Hotel", "min": [18, 14, 0], "max": [38, 40, 34]},
+    {"id": "Mall", "min": [46, 66, 0], "max": [84, 84, 14]},
+    {"id": "Library", "min": [46, 6, 0], "max": [66, 24, 18]},
+    {"id": "Clinic", "min": [78, 12, 0], "max": [98, 34, 22]},
+    {"id": "Flats", "min": [80, 42, 0], "max": [94, 58, 38]},
+    {"id": "Crane", "min": [104, 58, 0], "max": [107, 61, 54]}
+  ]
+}
