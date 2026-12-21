@@ -1,0 +1,18 @@
+{
+  "id": "River bridge",
+  "bounds": {"min": [0, 0, 0], "max": [160, 100, 50]},
+  "start": [8, 50, 6],
+  "goal": [152, 50, 6],
+  "max_altitude": 40,
+  "max_distance": 320,
+  "clearance": 2.5,
+  "preference": "shortest",
+  "obstacles": [
+    {"id": "Deck", "min": [72, 0, 16], "max": [88, 100, 20]},
+    {"id": "Pier north", "min": [76, 66, 0], "max": [84, 74, 16]},
+    {"id": "Pier south", "min": [76, 26, 0], "max": [84, 34, 16]},
+    {"id": "Pylon", "min": [77, 46, 20], "max": [83, 54, 46]},
+    {"id": "Barge", "min": [34, 38, 0], "max": [58, 60, 9]},
+    {"id": "Mast", "min": [104, 44, 0], "max": [108, 56, 34]}
+  ]
+}
