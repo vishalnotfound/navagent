@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>NavAgent</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body data-tab="plan">
+
+<header>
+  <strong class="brand"><img src="/icon.svg" alt="" width="22" height="22">NavAgent</strong>
+  <label class="picker"><span class="sr">Scene</span><select id="scene-select"></select></label>
+  <span id="dirty" class="dirty" hidden>Edited</span>
+  <button id="save" class="quiet" disabled>Save</button>
+  <button id="undo" class="quiet" disabled title="Undo the last scene edit (Ctrl+Z)">Undo</button>
+  <div class="menu">
+    <button id="menu-button" class="quiet" aria-expanded="false" aria-controls="menu">More</button>
+    <div id="menu" hidden>
+      <button data-do="new">New scene</button>
+      <button data-do="rename">Rename scene</button>
+      <button data-do="copy">Save as a copy</button>
+      <button data-do="revert">Revert to saved</button>
+      <button data-do="import">Import scene file</button>
+      <button data-do="export">Export scene file</button>
+      <button data-do="delete" class="danger">Delete scene</button>
+    </div>
+  </div>
+  <label class="picker provider"><span>Planner</span><select id="provider"></select></label>
+</header>
+
+<nav class="tabs" aria-label="Panels">
+  <button data-tab="plan" aria-pressed="true">Plan</button>
+  <button data-tab="scene" aria-pressed="false">Scene</button>
+</nav>
+
+<main>
+  <section id="scene-panel" aria-label="Scene">
+    <p id="problem" class="problem" role="status" hidden></p>
+    <form id="scene-form" autocomplete="off"></form>
+    <div class="list-head"><h2>Obstacles <span id="obstacle-count"></span></h2><button id="add-obstacle" class="quiet">Add</button></div>
+    <ul id="obstacles"></ul>
+  </section>
+
+  <section id="stage" aria-label="3D view">
+    <canvas id="view" tabindex="0" aria-label="3D view of the scene. Arrow keys turn it, plus and minus zoom."></canvas>
+    <div id="labels" aria-hidden="true"></div>
+    <div class="view-tools">
+      <div class="segments" role="group" aria-label="Camera">
+        <button data-view="3d">3D</button><button data-view="top">Top</button><button data-view="side">Side</button>
+      </div>
+      <label class="check"><input type="checkbox" id="show-clearance"> Clearance zones</label>
+    </div>
+    <p id="hint" class="hint">Drag to turn, scroll to zoom, right-drag to pan. Click an obstacle, then drag to move it.</p>
+    <div id="player" hidden>
+      <button id="play" aria-label="Fly the route">Fly</button>
+      <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Position along the route">
+      <dl><div><dt>Distance</dt><dd id="p-dist"></dd></div><div><dt>Altitude</dt><dd id="p-alt"></dd></div><div><dt>Clearance</dt><dd id="p-clr"></dd></div></dl>
+    </div>
+  </section>
+
+  <section id="plan-panel" aria-label="Plan">
+    <div id="turns" aria-live="polite"></div>
+    <form id="composer">
+      <div id="suggestions"></div>
+      <label class="sr" for="request">Request</label>
+      <textarea id="request" rows="2" placeholder="Describe the route you need"></textarea>
+      <div class="composer-row">
+        <button type="button" id="clear" class="quiet">New conversation</button>
+        <button type="submit" id="send" class="primary">Plan</button>
+      </div>
+    </form>
+  </section>
+</main>
+
+<dialog id="ask">
+  <form method="dialog">
+    <p id="ask-text"></p>
+    <input id="ask-input" maxlength="60" aria-labelledby="ask-text">
+    <div class="composer-row"><button value="" class="quiet" formnovalidate>Cancel</button><button value="ok" id="ask-ok" class="primary">OK</button></div>
+  </form>
+</dialog>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<div id="toast" role="status" hidden></div>
+<noscript>NavAgent needs JavaScript.</noscript>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
