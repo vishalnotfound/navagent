@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "navagent"
+description = "Plan safe 3D drone routes from plain-language requests."
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["version"]
+dependencies = ["numpy>=1.24", "httpx>=0.25", "python-dotenv>=1.0"]
+
+[project.optional-dependencies]
+openai = ["openai>=2.52"]
+dev = ["openai>=2.52", "jsonschema>=4.18", "pytest>=7.4"]
+
+[project.scripts]
+navagent = "navagent.cli:main"
+
+[tool.setuptools]
+packages = ["navagent", "navagent.agent", "navagent.llm", "navagent.planning"]
+
+[tool.setuptools.package-data]
+navagent = ["web/*", "scenes/*.json", "schema/*.json"]
+
+[tool.setuptools.dynamic]
+version = { attr = "navagent.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
