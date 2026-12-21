@@ -1,0 +1,19 @@
+{
+  "id": "Warehouse",
+  "bounds": {"min": [0, 0, 0], "max": [40, 26, 9]},
+  "start": [2, 3, 1],
+  "goal": [38, 23, 3],
+  "max_altitude": 8.5,
+  "max_distance": 90,
+  "clearance": 0.6,
+  "preference": "shortest",
+  "obstacles": [
+    {"id": "Rack A", "min": [6, 0, 0], "max": [8, 19, 7]},
+    {"id": "Rack B", "min": [12, 7, 0], "max": [14, 26, 7]},
+    {"id": "Rack C", "min": [18, 0, 0], "max": [20, 19, 7]},
+    {"id": "Rack D", "min": [24, 7, 0], "max": [26, 26, 7]},
+    {"id": "Rack E", "min": [30, 0, 0], "max": [32, 19, 7]},
+    {"id": "Mezzanine", "min": [14, 7, 4], "max": [18, 19, 5]},
+    {"id": "Conveyor", "min": [26, 10, 2.5], "max": [30, 11.5, 3.5]}
+  ]
+}
