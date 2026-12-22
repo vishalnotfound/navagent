@@ -1,21 +1,22 @@
-"""Route distinctness (brief, section 4).
+"""Route distinctness: are two routes really different ways to get there?
 
-"Two routes are distinct if some point of one is at least 1.5 m away from every
-point of the other (checked in both directions, on points sampled every 0.02 m)."
+Two routes are distinct if some point of one is far enough from every point of
+the other. ``directed_separation(a, b)`` samples ``a`` finely and measures the exact
+distance of each sample to the continuous polyline ``b``. Sampling can only
+underestimate the separation, so a route is never called distinct by mistake.
 
-``directed_separation(a, b)`` samples ``a`` every 0.02 m and measures the exact
-distance of each sample to the continuous polyline ``b`` (stricter than measuring
-against samples of ``b``). The literal rule holds when either direction reaches
-1.5 m. The agent prefers routes that clear the bar in *both* directions and with
-margin ("aim clearly above 1.5 m"), and only falls back to the literal rule.
+Selection prefers routes that are separated in *both* directions and with margin,
+and only then falls back to one direction. All distances are for a scene of up to
+10 m and grow with :attr:`navagent.scene.Constraints.scale`.
 """
 from __future__ import annotations
 
 from typing import Sequence
 
-from .geometry import Point, points_to_polyline_distance_np, sample_polyline
+from .geometry import Point, path_length, points_to_polyline_distance_np, sample_polyline
 
 SAMPLE_STEP_M = 0.02
+MAX_SAMPLES = 2000  # long routes are sampled more coarsely instead of getting slower
 DISTINCT_MIN_M = 1.5
 DISTINCT_MARGIN_M = 0.05
 DISTINCT_TARGET_M = 2.0  # what the planners aim for at least
@@ -32,16 +33,16 @@ SELECTION_TIERS: tuple[tuple[str, float], ...] = (
 
 def directed_separation(a: Sequence[Point], b: Sequence[Point], step: float = SAMPLE_STEP_M) -> float:
     """Largest distance from a point of route ``a`` to route ``b``."""
-    samples = sample_polyline(a, step)
+    samples = sample_polyline(a, max(step, path_length(a) / MAX_SAMPLES))
     return float(points_to_polyline_distance_np(samples, b).max())
 
 
-def separation(a: Sequence[Point], b: Sequence[Point]) -> tuple[float, float]:
-    return directed_separation(a, b), directed_separation(b, a)
+def separation(a: Sequence[Point], b: Sequence[Point], step: float = SAMPLE_STEP_M) -> tuple[float, float]:
+    return directed_separation(a, b, step), directed_separation(b, a, step)
 
 
 def is_distinct(a: Sequence[Point], b: Sequence[Point], threshold: float = DISTINCT_MIN_M) -> bool:
-    """The brief's literal rule."""
+    """Separated by ``threshold`` in at least one direction."""
     return max(separation(a, b)) >= threshold - 1e-9
 
 
