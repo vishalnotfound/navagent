@@ -1,10 +1,10 @@
-"""Autonomous 3D navigation agent.
+"""NavAgent: plain-language 3D route planning for drones.
 
-An LLM plans the task and chooses tools; route generation, validation, metrics,
-ranking and feasibility proofs are deterministic code in this package.
+A planner model (built in, local or hosted) reads the request and picks tools;
+route generation, validation, metrics, ranking and infeasibility proofs are
+deterministic code in this package.
 """
 
 __version__ = "1.0.0"
 SCHEMA_VERSION = "1.0"
-MAX_ATTEMPTS = 12
 MAX_TOOL_RETRIES = 3
