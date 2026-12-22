@@ -1,4 +1,4 @@
-"""Ranking and selection of the reported routes (brief, section 4).
+"""Ranking and selection of the reported routes.
 
 shortest:  ascending length; clearance: descending minimum clearance.
 Primary values within 0.001 m tie; then the other metric (more clearance for
@@ -90,7 +90,7 @@ def _pick(ranked: list, k: int, ok) -> list:
 
 
 def select_distinct(
-    routes: Sequence[RankableRoute], preference: str, cache: SeparationCache, k: int = 3
+    routes: Sequence[RankableRoute], preference: str, cache: SeparationCache, k: int = 3, scale: float = 1.0
 ) -> tuple[list, int | None]:
     """Return (selected routes in rank order, index of the distinctness tier used)."""
     ranked = rank_routes(routes, preference)
@@ -98,7 +98,7 @@ def select_distinct(
         return [], None
     chosen, tier_used = [ranked[0]], None
     for tier, (mode, threshold) in enumerate(SELECTION_TIERS):
-        picked = _pick(ranked, k, lambda a, b: cache.distinct(a, b, mode, threshold))
+        picked = _pick(ranked, k, lambda a, b: cache.distinct(a, b, mode, threshold * scale))
         if len(picked) > len(chosen) or tier_used is None:
             chosen, tier_used = picked, tier
         if len(picked) == k:
