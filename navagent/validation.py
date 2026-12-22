@@ -1,4 +1,4 @@
-"""The route validator: the single source of truth for "valid" (brief, section 4).
+"""The route validator: the single source of truth for "valid".
 
 Every point of every segment is checked, not only the waypoints:
 
