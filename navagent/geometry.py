@@ -171,12 +171,16 @@ def points_to_polyline_distance_np(points: np.ndarray, waypoints: Sequence[Vec],
     AB = W[1:] - A
     L2 = (AB * AB).sum(axis=1)
     L2s = np.where(L2 > 0.0, L2, 1.0)
+    AAB = (A * AB).sum(axis=1)
     out = np.empty(len(P))
     for s in range(0, len(P), chunk):
         Q = P[s : s + chunk]
-        AP = Q[:, None, :] - A[None, :, :]
-        t = np.clip((AP * AB[None, :, :]).sum(axis=-1) / L2s[None, :], 0.0, 1.0)
-        t = np.where(L2[None, :] > 0.0, t, 0.0)
-        C = A[None, :, :] + t[..., None] * AB[None, :, :]
-        out[s : s + chunk] = np.sqrt(((Q[:, None, :] - C) ** 2).sum(axis=-1)).min(axis=1)
+        t = (Q @ AB.T - AAB) / L2s  # projection of every point on every segment
+        np.clip(t, 0.0, 1.0, out=t)
+        best = None
+        for k in range(3):
+            e = Q[:, k, None] - A[None, :, k] - t * AB[None, :, k]
+            e *= e
+            best = e if best is None else best + e
+        out[s : s + chunk] = np.sqrt(best.min(axis=1))
     return out
