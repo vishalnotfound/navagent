@@ -1,8 +1,8 @@
-"""Exception types shared across the agent."""
+"""Exception types shared across the package."""
 
 
 class NavAgentError(Exception):
-    """Base class for all agent errors."""
+    """Base class for all NavAgent errors."""
 
 
 class MalformedInputError(NavAgentError):
@@ -10,16 +10,12 @@ class MalformedInputError(NavAgentError):
 
 
 class ToolInputError(NavAgentError):
-    """A tool was called with invalid arguments. Reported back to the LLM, never retried."""
-
-
-class ToolExecutionError(NavAgentError):
-    """A tool failed while running. The agent retries it a bounded number of times."""
-
-
-class SimulatedToolFailure(ToolExecutionError):
-    """A failure injected on purpose (tests and demos)."""
+    """A tool was called with invalid arguments. Reported back to the model, never retried."""
 
 
 class LLMError(NavAgentError):
     """The language model could not be reached, is misconfigured, or answered unusably."""
+
+
+class Cancelled(NavAgentError):
+    """The caller no longer wants the result."""
