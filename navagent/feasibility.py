@@ -1,7 +1,6 @@
 """Infeasibility proofs.
 
-``infeasible`` may only be reported when it can be justified (brief, section 5),
-so every check here is a sound proof, never a heuristic:
+``infeasible`` may only be reported when it can be justified, so every check here is a sound proof, never a heuristic:
 
 1. start/goal outside the bounds, above the altitude cap or inside the clearance;
 2. straight-line distance above the distance limit (no route is shorter);
@@ -131,7 +130,7 @@ def tight_passages(cons: Constraints, lo, hi, tol: float = TOL, band: float = TI
     A gap between two obstacles needs 2 x clearance, a gap between an obstacle and
     the edge of the allowed space needs 1 x clearance (the bounds need none). When
     a gap is exactly that wide, a route can pass only at exactly the required
-    clearance, which the brief counts as valid; planners that keep a safety margin
+    clearance, which counts as valid; planners that keep a safety margin
     cannot see such a passage, so the agent is told about it.
     """
     c = cons.clearance
