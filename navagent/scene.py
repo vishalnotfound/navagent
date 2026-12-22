@@ -45,6 +45,17 @@ class Constraints:
     def obstacle_ids(self) -> list[str]:
         return [o.id for o in self.obstacles]
 
+    @property
+    def scale(self) -> float:
+        """How much larger than a 10 m room this scene is, on a square-root curve.
+
+        "A clearly different route" means a couple of metres indoors and several
+        metres across a city block; every spacing the planners use is multiplied
+        by this factor (1 up to 10 m, about 3.2 at 100 m, 7 at 500 m).
+        """
+        extent = max(self.bounds_hi[k] - self.bounds_lo[k] for k in range(3))
+        return max(1.0, math.sqrt(extent / 10.0))
+
     def applied(self) -> dict:
         """The ``constraints_applied`` object of a result (schema fields first, then extras)."""
         return {
@@ -220,34 +231,44 @@ def guess_scene_id(path: str | Path | None) -> str:
 
 # ------------------------------------------------------------- scene references
 
-_REF = re.compile(r"^(?:(?:case|scene)[\s_-]*)?([a-z0-9][a-z0-9_-]*?)(?:\.json)?$")
+
+def slug(name: str) -> str:
+    """File-system and reference form of a scene name: "City block" -> "city-block"."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
-def available_scenes(scene_dir: Path) -> list[str]:
+def scene_index(scene_dir: Path) -> dict[str, Path]:
+    """Scene name -> file, for every scene directly inside ``scene_dir``."""
+    out: dict[str, Path] = {}
     try:
-        return sorted(p.name for p in scene_dir.glob("*.json") if p.is_file())
+        files = sorted(p for p in Path(scene_dir).glob("*.json") if p.is_file())
     except OSError:
-        return []
+        return out
+    for p in files:
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and "obstacles" in data and isinstance(data.get("id"), (str, int)):
+            out.setdefault(str(data["id"]).strip(), p)
+    return out
+
+
+def scene_names(scene_dir: Path) -> list[str]:
+    return list(scene_index(scene_dir))
 
 
 def resolve_scene_ref(ref: Any, scene_dir: Path) -> Path:
-    """Map "case B", "B", "case_b" or "case_b.json" to a file in ``scene_dir``.
+    """Map a scene name or file name ("City block", "city-block.json", "scene B") to its file.
 
-    Only files directly inside the scene folder can be reached.
+    Only scenes directly inside the scene folder can be reached.
     """
     if not isinstance(ref, str) or not ref.strip():
-        raise ToolInputError("a scene reference must be a non-empty string such as 'case B'")
-    name = Path(ref.strip()).name.lower()
-    candidates: list[str] = []
-    if name.endswith(".json"):
-        candidates.append(name)
-    m = _REF.match(name)
-    if m:
-        tag = m.group(1)
-        candidates += [f"case_{tag}.json", f"{tag}.json"]
-    for cand in candidates:
-        p = scene_dir / cand
-        if p.is_file():
-            return p
-    avail = ", ".join(available_scenes(scene_dir)) or "none"
-    raise ToolInputError(f"no scene file matches '{ref}' in {scene_dir} (available: {avail})")
+        raise ToolInputError("a scene reference must be a non-empty string")
+    index = scene_index(scene_dir)
+    wanted = slug(re.sub(r"\.json$", "", ref.strip(), flags=re.IGNORECASE))
+    for tag in (wanted, wanted.removeprefix("scene-")):
+        for name, path in index.items():
+            if tag and tag in (slug(name), slug(path.stem)):
+                return path
+    raise ToolInputError(f"there is no scene called '{ref}' (available: {', '.join(index) or 'none'})")
