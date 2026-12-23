@@ -51,7 +51,36 @@ def _box_edge_points(lo, hi, spacing: float) -> list[Point]:
     return pts
 
 
-def build_nodes(prob: PlanningProblem, layers=LAYER_OFFSETS, spacing=EDGE_SPACING_M, max_nodes=MAX_NODES) -> np.ndarray:
+def _node_count(prob: PlanningProblem, layers: Sequence[float], spacing: float) -> int:
+    total = 0
+    for layer in layers:
+        r = 2 * (prob.clearance + layer)
+        for ob in prob.obstacles:
+            total += sum(4 * max(1, math.ceil((ob.hi[k] - ob.lo[k] + r) / spacing - 1e-9)) for k in range(3)) - 4
+    return total
+
+
+def node_plan(prob: PlanningProblem, layers=LAYER_OFFSETS, max_nodes=MAX_NODES) -> tuple[list[float], float, int]:
+    """Layers, spacing and node limit that give every obstacle its share of the node budget.
+
+    Busy scenes get coarser spacing first and lose the outer detour layers next;
+    the corners of an obstacle are never dropped.
+    """
+    use = [v if v < 0.5 else v * prob.scale for v in layers]
+    spacing = EDGE_SPACING_M * prob.scale
+    coarsest = max((ob.hi[k] - ob.lo[k] for ob in prob.obstacles for k in range(3)), default=0.0) + 2 * (prob.clearance + use[-1])
+    while _node_count(prob, use, spacing) > max_nodes:
+        if spacing < coarsest:
+            spacing *= 1.25
+        elif len(use) > 1 and use[-1] >= 0.5:
+            use.pop()
+        else:
+            break
+    return use, spacing, max(max_nodes, 8 * len(use) * len(prob.obstacles) + 2)
+
+
+def build_nodes(prob: PlanningProblem, layers=LAYER_OFFSETS, max_nodes=MAX_NODES) -> np.ndarray:
+    layers, spacing, max_nodes = node_plan(prob, layers, max_nodes)
     nodes: list[Point] = [prob.start, prob.goal]
     seen = {tuple(round(v, 6) for v in p) for p in nodes}
     for layer in layers:
@@ -73,17 +102,35 @@ def build_nodes(prob: PlanningProblem, layers=LAYER_OFFSETS, spacing=EDGE_SPACIN
 
 
 def valid_edges(nodes: np.ndarray, prob: PlanningProblem) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """All node pairs whose segment keeps the clearance.
+
+    A cheap slab test against each obstacle's inflated box settles most pairs; only
+    segments that enter it need the exact distance.
+    """
     I, J = np.triu_indices(len(nodes), 1)
-    keep = np.ones(len(I), dtype=bool)
-    for s in range(0, len(I), EDGE_CHUNK):
-        sl = slice(s, s + EDGE_CHUNK)
-        A, B = nodes[I[sl]], nodes[J[sl]]
-        ok = np.ones(len(A), dtype=bool)
-        for ob in prob.obstacles:
-            ok &= segments_box_distance_np(A, B, ob.lo, ob.hi) >= prob.clearance - 1e-9
-        keep[sl] = ok
-    I, J = I[keep], J[keep]
+    c = prob.clearance
+    for ob in prob.obstacles:
+        if len(I) == 0:
+            break
+        bad = np.zeros(len(I), dtype=bool)
+        lo, hi = np.asarray(ob.lo) - c, np.asarray(ob.hi) + c
+        for s in range(0, len(I), EDGE_CHUNK):
+            A, B = nodes[I[s : s + EDGE_CHUNK]], nodes[J[s : s + EDGE_CHUNK]]
+            hit = np.nonzero(_enters_box(A, B, lo, hi))[0]
+            if len(hit):
+                bad[s + hit] = segments_box_distance_np(A[hit], B[hit], ob.lo, ob.hi) < c - 1e-9
+        I, J = I[~bad], J[~bad]
     return I, J, np.linalg.norm(nodes[J] - nodes[I], axis=1)
+
+
+def _enters_box(A: np.ndarray, B: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """Which segments touch the box [lo, hi] (may include a few that only come close)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inv = 1.0 / (B - A)
+        t1, t2 = (lo - A) * inv, (hi - A) * inv
+    near = np.fmin(t1, t2).max(axis=1, initial=0.0, where=~np.isnan(t1) | ~np.isnan(t2))
+    far = np.fmax(t1, t2).min(axis=1, initial=1.0, where=~np.isnan(t1) | ~np.isnan(t2))
+    return near <= far + 1e-9
 
 
 def _dijkstra(n: int, I, J, W, s: int, g: int) -> list[int] | None:
@@ -128,10 +175,16 @@ def _near(
 
 
 def make_guard(refs: Sequence[Sequence[Point]], target: float):
+    """Accepts a path only if it stays ``target`` away from every known route somewhere.
+
+    Coarse sampling underestimates the separation, so the guard can only err on
+    the strict side.
+    """
     refs = [list(r) for r in refs]
+    step = target / 20.0
 
     def guard(path) -> bool:
-        return all(min(separation(path, r)) >= target for r in refs)
+        return all(min(separation(path, r, step)) >= target for r in refs)
 
     return guard
 
@@ -161,7 +214,7 @@ def plan(
             found.append(refine([tuple(float(v) for v in nodes[i]) for i in idx], prob.segment_ok, prob.clamp))
             continue
         chosen = None
-        for radius in radii:  # prefer a clearly different corridor, then accept a closer one
+        for radius in (r * prob.scale for r in radii):  # prefer a clearly different corridor, then accept a closer one
             ends = (prob.start, prob.goal)
             near_nodes = _near(nodes, refs, radius, ends).astype(float)
             near_mid = _near(mids, refs, radius, ends).astype(float)
