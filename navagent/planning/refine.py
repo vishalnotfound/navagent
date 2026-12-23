@@ -50,7 +50,7 @@ def drop_redundant(path: Sequence[Point], ok: OkFn, guard: GuardFn = None) -> li
 
 
 _PARAMS = (0.0, 0.5, 1.0)
-WAYPOINT_COST_M = 0.002  # a waypoint must save at least 2 mm of length to be kept
+WAYPOINT_COST = 0.0002  # a waypoint must save at least this share of the route length to be kept
 
 
 def _at(a: Point, b: Point, t: float) -> Point:
@@ -69,22 +69,22 @@ def partial_shortcut(
     pts = [tuple(p) for p in path]
     for _ in range(max_passes):
         best = None
-        base = path_length(pts)
         n = len(pts)
+        along = [0.0]  # distance travelled at each waypoint
+        for p, q in zip(pts, pts[1:]):
+            along.append(along[-1] + math.dist(p, q))
         for i in range(n - 1):
             for j in range(i + 1, n - 1):
                 for ti in _PARAMS[:-1]:
                     a = _at(pts[i], pts[i + 1], ti)
                     for tj in _PARAMS[1:]:
                         b = _at(pts[j], pts[j + 1], tj)
-                        head = pts[: i + 1] + ([a] if ti > 0 else [])
-                        tail = ([b] if tj < 1 else []) + pts[j + 1 :]
-                        trial = head + tail
-                        if len(trial) > max_points:
+                        size = i + 1 + (ti > 0) + (tj < 1) + n - j - 1
+                        if size > max_points:
                             continue
-                        gain = base - path_length(trial)
+                        gain = along[j] + tj * (along[j + 1] - along[j]) - along[i] - ti * (along[i + 1] - along[i]) - math.dist(a, b)
                         if gain > 1e-6 and (best is None or gain > best[0]) and ok(a, b):
-                            best = (gain, trial)
+                            best = (gain, pts[: i + 1] + ([a] if ti > 0 else []) + ([b] if tj < 1 else []) + pts[j + 1 :])
         if best is None:
             break
         if guard is not None and not guard(best[1]):
@@ -151,7 +151,9 @@ def local_optimize(
     if n <= 2:
         return pts
     longest = max(math.dist(pts[i], pts[i + 1]) for i in range(n - 1))
-    step = min(1.0, 0.25 * longest) if longest > 0 else min_step
+    total = path_length(pts)
+    step = min(max(1.0, 0.05 * total), 0.25 * longest) if longest > 0 else min_step
+    min_step = max(min_step, 5e-5 * total)
     evals = 0
     guard_failures = 0
     while step >= min_step and evals < max_evals:
@@ -181,7 +183,8 @@ def local_optimize(
 
 def _score(path: Sequence[Point], max_points: int = 20) -> float:
     bloat = 1.0 if len(path) > max_points else 0.0
-    return path_length(path) + WAYPOINT_COST_M * len(path) + bloat
+    length = path_length(path)
+    return length * (1.0 + bloat) + WAYPOINT_COST * max(10.0, math.dist(path[0], path[-1])) * len(path)
 
 
 def refine(
