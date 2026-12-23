@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from ..geometry import Point, box_box_distance, point_box_distance, segment_box_distance
+from ..geometry import Point, point_box_distance, segment_box_distance
 from ..scene import Constraints, Obstacle
 
 
@@ -17,6 +17,7 @@ class PlanningProblem:
     obstacles: tuple[Obstacle, ...]
     clearance: float  # clearance the planner keeps (required + safety margin)
     required_clearance: float
+    scale: float = 1.0  # see Constraints.scale
 
     @classmethod
     def from_constraints(cls, cons: Constraints, margin: float = 0.0) -> "PlanningProblem":
@@ -30,7 +31,7 @@ class PlanningProblem:
             + [math.inf]
         )
         effective = max(cons.clearance, min(target, cap - 1e-9))
-        return cls(cons.start, cons.goal, cons.bounds_lo, hi, cons.obstacles, effective, cons.clearance)
+        return cls(cons.start, cons.goal, cons.bounds_lo, hi, cons.obstacles, effective, cons.clearance, cons.scale)
 
     @property
     def empty(self) -> bool:
@@ -53,11 +54,13 @@ class PlanningProblem:
         c = self.clearance if clearance is None else clearance
         if not (self.contains(a) and self.contains(b)):
             return False
-        blo = (min(a[0], b[0]), min(a[1], b[1]), min(a[2], b[2]))
-        bhi = (max(a[0], b[0]), max(a[1], b[1]), max(a[2], b[2]))
+        x0, x1 = (a[0], b[0]) if a[0] < b[0] else (b[0], a[0])
+        y0, y1 = (a[1], b[1]) if a[1] < b[1] else (b[1], a[1])
+        z0, z1 = (a[2], b[2]) if a[2] < b[2] else (b[2], a[2])
         for ob in self.obstacles:
-            if box_box_distance(blo, bhi, ob.lo, ob.hi) >= c:
-                continue
+            (lx, ly, lz), (hx, hy, hz) = ob.lo, ob.hi
+            if x0 - hx >= c or lx - x1 >= c or y0 - hy >= c or ly - y1 >= c or z0 - hz >= c or lz - z1 >= c:
+                continue  # far apart on one axis: no exact test needed
             if segment_box_distance(a, b, ob.lo, ob.hi) < c - 1e-12:
                 return False
         return True
