@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import heapq
 import math
+import threading
 from collections import OrderedDict
 from typing import Sequence
 
@@ -27,6 +28,9 @@ _OFFSETS = [(di, dj, dk) for di in (-1, 0, 1) for dj in (-1, 0, 1) for dk in (-1
 
 
 class Lattice:
+    """Regular grid with one layer of unusable padding nodes around it, so that
+    neighbour lookups are plain index offsets without any bounds checks."""
+
     def __init__(self, prob: PlanningProblem, target_nodes: int = TARGET_NODES):
         lo = np.asarray(prob.lo, dtype=float)
         hi = np.asarray(prob.hi, dtype=float)
@@ -38,34 +42,28 @@ class Lattice:
         else:
             h = 1.0
         counts = [int(max(1, round(ext[k] / h))) + 1 if active[k] else 1 for k in range(3)]
-        self.axes = [np.linspace(lo[k], hi[k], counts[k]) if counts[k] > 1 else np.array([lo[k]]) for k in range(3)]
-        self.shape = tuple(counts)
-        self.spacing = [(hi[k] - lo[k]) / (counts[k] - 1) if counts[k] > 1 else 0.0 for k in range(3)]
+        self.spacing = [float(ext[k]) / (counts[k] - 1) if counts[k] > 1 else 0.0 for k in range(3)]
         self.edge_max = math.sqrt(sum(s * s for s in self.spacing))
-        grid = np.stack(np.meshgrid(*self.axes, indexing="ij"), axis=-1).reshape(-1, 3)
-        self.coords = grid
-        self.coords_list = [tuple(p) for p in grid.tolist()]
-        D = np.full(len(grid), np.inf)
+        axes, inner = [], []
+        for k in range(3):
+            core = np.linspace(lo[k], hi[k], counts[k]) if counts[k] > 1 else np.array([lo[k]])
+            axes.append(np.concatenate([[lo[k]], core, [hi[k]]]))
+            inner.append(np.concatenate([[False], np.ones(counts[k], dtype=bool), [False]]))
+        self.shape = tuple(n + 2 for n in counts)
+        self.coords = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+        self.coords_list = [tuple(p) for p in self.coords.tolist()]
+        inside = np.logical_and.reduce(np.meshgrid(*inner, indexing="ij")).reshape(-1)
+        D = np.full(len(self.coords), np.inf)
         for ob in prob.obstacles:
-            D = np.minimum(D, points_box_distance_np(grid, ob.lo, ob.hi))
+            D = np.minimum(D, points_box_distance_np(self.coords, ob.lo, ob.hi))
+        D[~inside] = -np.inf  # never usable
         self.D = D
-        nx, ny, nz = counts
-        idx = np.arange(len(grid))
-        self.I = (idx // (ny * nz)).tolist()
-        self.J = ((idx // nz) % ny).tolist()
-        self.K = (idx % nz).tolist()
-        self._off = [
-            (di, dj, dk, di * ny * nz + dj * nz + dk, math.sqrt((di * self.spacing[0]) ** 2 + (dj * self.spacing[1]) ** 2 + (dk * self.spacing[2]) ** 2))
-            for di, dj, dk in _OFFSETS
-        ]
-
-    def neighbors(self, u: int):
-        i, j, k = self.I[u], self.J[u], self.K[u]
-        nx, ny, nz = self.shape
-        for di, dj, dk, doff, ln in self._off:
-            ii, jj, kk = i + di, j + dj, k + dk
-            if 0 <= ii < nx and 0 <= jj < ny and 0 <= kk < nz and ln > 0:
-                yield u + doff, ln
+        _, ny, nz = self.shape
+        self.steps = []  # (index offset, length) of the 26 neighbours
+        for di, dj, dk in _OFFSETS:
+            length = math.sqrt((di * self.spacing[0]) ** 2 + (dj * self.spacing[1]) ** 2 + (dk * self.spacing[2]) ** 2)
+            if length > 0:
+                self.steps.append((di * ny * nz + dj * nz + dk, length))
 
     def connect(self, p: Point, allowed: np.ndarray, prob: PlanningProblem, prefer_clearance: bool = False) -> int | None:
         d = np.linalg.norm(self.coords - np.asarray(p), axis=1)
@@ -82,72 +80,73 @@ class Lattice:
 
 
 _CACHE: "OrderedDict[tuple, Lattice]" = OrderedDict()
+_CACHE_LOCK = threading.Lock()
 
 
 def get_lattice(prob: PlanningProblem) -> Lattice:
     key = prob.key()
-    if key in _CACHE:
-        _CACHE.move_to_end(key)
-        return _CACHE[key]
+    with _CACHE_LOCK:
+        if key in _CACHE:
+            _CACHE.move_to_end(key)
+            return _CACHE[key]
     lat = Lattice(prob)
-    _CACHE[key] = lat
-    while len(_CACHE) > 4:
-        _CACHE.popitem(last=False)
+    with _CACHE_LOCK:
+        _CACHE[key] = lat
+        while len(_CACHE) > 4:
+            _CACHE.popitem(last=False)
     return lat
 
 
 def astar(lat: Lattice, s: int, g: int, allowed: list, penalty: list | None = None) -> list[int] | None:
-    coords = lat.coords_list
-    gx = coords[g]
+    to_goal = np.linalg.norm(lat.coords - lat.coords[g], axis=1).tolist()
+    steps = lat.steps
     best = {s: 0.0}
     prev = {s: -1}
-    heap = [(math.dist(coords[s], gx), 0.0, s)]
-    closed = set()
+    heap = [(to_goal[s], 0.0, s)]
+    closed = bytearray(len(to_goal))
+    push, pop, inf = heapq.heappush, heapq.heappop, math.inf
     while heap:
-        _, gc, u = heapq.heappop(heap)
-        if u in closed:
+        _, gc, u = pop(heap)
+        if closed[u]:
             continue
         if u == g:
             path = [g]
             while prev[path[-1]] != -1:
                 path.append(prev[path[-1]])
             return path[::-1]
-        closed.add(u)
-        for v, ln in lat.neighbors(u):
-            if not allowed[v] or v in closed:
+        closed[u] = 1
+        pu = penalty[u] if penalty is not None else 0.0
+        for off, ln in steps:
+            v = u + off
+            if not allowed[v] or closed[v]:
                 continue
-            w = ln if penalty is None else ln * (1.0 + 0.5 * (penalty[u] + penalty[v]))
-            ng = gc + w
-            if ng < best.get(v, math.inf):
+            ng = gc + (ln if penalty is None else ln * (1.0 + 0.5 * (pu + penalty[v])))
+            if ng < best.get(v, inf):
                 best[v] = ng
                 prev[v] = u
-                heapq.heappush(heap, (ng + math.dist(coords[v], gx), ng, v))
+                push(heap, (ng + to_goal[v], ng, v))
     return None
 
 
 def bottleneck(lat: Lattice, s: int, g: int, allowed: np.ndarray) -> float | None:
-    """Largest clearance value B such that s and g connect through nodes with D >= B."""
-    order = np.nonzero(allowed)[0]
-    order = order[np.argsort(-lat.D[order], kind="stable")].tolist()
-    parent = list(range(len(lat.D)))
-    added = bytearray(len(lat.D))
-    D = lat.D
+    """Largest clearance B such that s and g connect through nodes with D >= B.
 
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for u in order:
-        added[u] = 1
-        for v, _ in lat.neighbors(u):
-            if added[v]:
-                ru, rv = find(u), find(v)
-                if ru != rv:
-                    parent[ru] = rv
-        if added[s] and added[g] and find(s) == find(g):
-            return float(D[u])
+    Nodes leave the heap in order of decreasing bottleneck, so the first time a node
+    is reached is already the best way to reach it.
+    """
+    D = lat.D.tolist()
+    open_ = bytearray(allowed.astype(np.uint8).tobytes())
+    heap = [(-D[s], s)]
+    open_[s] = 0
+    while heap:
+        nb, u = heapq.heappop(heap)
+        if u == g:
+            return -nb
+        for off, _ in lat.steps:
+            v = u + off
+            if open_[v]:
+                open_[v] = 0
+                heapq.heappush(heap, (max(nb, -D[v]), v))
     return None
 
 
@@ -190,7 +189,7 @@ def plan_grid(
             found.append(refine(_with_ends(prob, lat, idx), prob.segment_ok, prob.clamp))
             continue
         chosen = None
-        for radius in radii:
+        for radius in (r * prob.scale for r in radii):
             penalty = (PENALTY * _near(lat.coords, refs, radius, (prob.start, prob.goal))).tolist()
             idx = astar(lat, s, g, allowed, penalty)
             if idx is None:
@@ -233,7 +232,7 @@ def plan_max_clearance(
     for k in range(num_routes):
         refs = list(avoid) + found if k > 0 else []
         chosen = None
-        for radius in radii if refs else (None,):
+        for radius in [r * prob.scale for r in radii] if refs else (None,):
             allowed = usable.copy()
             if radius is not None:
                 allowed &= ~_near(lat.coords, refs, radius, (prob.start, prob.goal))
