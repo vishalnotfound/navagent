@@ -1,6 +1,7 @@
-"""The LLM agent: state, tools, loop, results and sessions."""
+"""The planning agent: state, tools, loop, results and sessions."""
 
-from .loop import Agent, run_request
-from .tools import FaultInjector, tool_specs
+from .loop import Agent
+from .service import Outcome, plan, run_request
+from .tools import tool_specs
 
-__all__ = ["Agent", "FaultInjector", "run_request", "tool_specs"]
+__all__ = ["Agent", "Outcome", "plan", "run_request", "tool_specs"]
