@@ -17,7 +17,7 @@ from .geometry import Point, path_length, segment_box_distance
 from .scene import Constraints, Obstacle, point
 
 TOL = 1e-6
-MAX_WAYPOINTS = 30
+MAX_WAYPOINTS = 30  # per leg
 CHECKS = ("obstacle_clearance", "bounds", "altitude", "distance")
 NO_OBSTACLE_CLEARANCE = 1.0e6  # reported as min_clearance_m when a scene has no obstacles
 
@@ -84,12 +84,16 @@ def validate_route(waypoints: Any, cons: Constraints, tol: float = TOL) -> Valid
             errors.append("a route needs at least 2 waypoints")
         return ValidationReport(False, {c: False for c in CHECKS}, [], math.nan, math.nan, None, errors, pts)
 
-    if len(pts) > MAX_WAYPOINTS:
-        errors.append(f"{len(pts)} waypoints exceed the limit of {MAX_WAYPOINTS}")
+    places = cons.mission_points()
+    limit = MAX_WAYPOINTS * max(1, len(places) - 1)
+    if len(pts) > limit:
+        errors.append(f"{len(pts)} waypoints exceed the limit of {limit}")
     if math.dist(pts[0], cons.start) > tol:
         errors.append("the first waypoint is not the start")
-    if math.dist(pts[-1], cons.goal) > tol:
-        errors.append("the last waypoint is not the goal")
+    if math.dist(pts[-1], cons.end) > tol:
+        errors.append(f"the last waypoint is not the {'start' if cons.return_to_start else 'goal'}")
+    elif len(places) > 2 and cons.visit_indices(pts) is None:
+        errors.append(f"the route does not visit {', '.join(name for name, _, _ in places[1:-1])} in this order")
 
     lo, hi = cons.bounds_lo, cons.bounds_hi
     bounds_ok = all(lo[k] - tol <= p[k] <= hi[k] + tol for p in pts for k in range(3))
