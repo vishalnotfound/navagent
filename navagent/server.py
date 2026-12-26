@@ -29,6 +29,7 @@ from .scene import Scene, parse_scene, scene_index, slug
 PACKAGE = Path(__file__).resolve().parent
 WEB = PACKAGE / "web"
 SAMPLE_SCENES = PACKAGE / "scenes"
+FIRST_SAMPLES = {"city-block", "river-bridge", "warehouse"}  # in every library from before samples were recorded
 CONTENT_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 MAX_BODY = 4_000_000
@@ -51,9 +52,25 @@ class SceneLibrary:
 
     def __init__(self, folder: Path | None = None) -> None:
         self.folder = Path(folder) if folder else home_dir() / "scenes"
-        if folder is None and not self.folder.exists():
-            shutil.copytree(SAMPLE_SCENES, self.folder)
+        new = not self.folder.exists()
         self.folder.mkdir(parents=True, exist_ok=True)
+        if folder is None:
+            self._add_samples(new)
+
+    def _add_samples(self, new: bool) -> None:
+        """Copy the samples this library was never given, so that a deleted sample stays deleted."""
+        record = self.folder / ".samples"
+        try:
+            given = set(record.read_text(encoding="utf-8").split())
+        except OSError:
+            given = set() if new else FIRST_SAMPLES
+        samples = {p.stem: p for p in SAMPLE_SCENES.glob("*.json")}
+        taken = {slug(name) for name in scene_index(self.folder)}
+        for name in samples.keys() - given - taken:
+            if not (self.folder / f"{name}.json").exists():
+                shutil.copy(samples[name], self.folder)
+        if not samples.keys() <= given or not record.exists():
+            record.write_text("\n".join(sorted(given | samples.keys())) + "\n", encoding="utf-8")
 
     def list(self) -> list[dict]:
         out = []
