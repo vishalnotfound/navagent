@@ -4,7 +4,7 @@
   "start": [8, 50, 6],
   "goal": [152, 50, 6],
   "max_altitude": 40,
-  "max_distance": 320,
+  "max_distance": 600,
   "clearance": 2.5,
   "preference": "shortest",
   "obstacles": [
