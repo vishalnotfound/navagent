@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .geometry import box_box_distance, point_box_distance, points_box_distance_np
+from .geometry import box_box_distance, path_length, point_box_distance, points_box_distance_np
 from .scene import Constraints
 
 TOL = 1e-6
@@ -64,7 +64,14 @@ def analyze(cons: Constraints, tol: float = TOL, grid_cells: int = GRID_CELLS) -
 
     # 1. start and goal themselves
     problems: list[str] = []
-    for name, p in (("start", cons.start), ("goal", cons.goal)):
+    places = cons.mission_points()
+    names = {"Start": "start", "Goal": "goal"}
+    checked: set[tuple] = set()
+    for title, p, _ in [*places, ("Goal", cons.goal, 0.0)]:
+        if p in checked:
+            continue
+        checked.add(p)
+        name = names.get(title, f"stop {title}")
         outside = [AXES[k] for k in range(3) if p[k] < cons.bounds_lo[k] - tol or p[k] > cons.bounds_hi[k] + tol]
         if outside:
             problems.append(f"the {name} {_fmt_point(p)} is outside the bounds on {'/'.join(outside)}")
@@ -86,16 +93,22 @@ def analyze(cons: Constraints, tol: float = TOL, grid_cells: int = GRID_CELLS) -
             "No valid route can exist because " + "; ".join(problems) + ".",
             evidence,
         )
-    evidence.append("start and goal satisfy the bounds, the altitude cap and the clearance")
+    if len(places) < 2:
+        return FeasibilityReport(True, "START_OR_GOAL_INVALID",
+                                 "The start and the goal are the same point, so there is nothing to plan. Move one of them or add a stop.",
+                                 evidence)
+    evidence.append(f"{'start, stops' if cons.stops else 'start'} and goal satisfy the bounds, the altitude cap and the clearance")
 
     # 2. distance lower bound
-    straight = math.dist(cons.start, cons.goal)
+    straight = path_length([p for _, p, _ in places])
+    ends = " to ".join(names.get(n, n) for n, _, _ in places)
     if straight > cons.max_distance + tol:
         return FeasibilityReport(
             True,
             "DISTANCE_LIMIT",
-            f"The straight-line distance from start to goal is {straight:.3f} m, above the "
-            f"{_g(cons.max_distance)} m distance limit, and no route can be shorter than a straight line.",
+            f"The straight-line distance from {ends} is {straight:.3f} m, above the "
+            f"{_g(cons.max_distance)} m distance limit, and no route can be shorter than a straight line. "
+            f"Raise the limit to at least {math.ceil(straight)} m to allow it.",
             evidence,
         )
     evidence.append(f"straight-line distance {straight:.3f} m is within the {_g(cons.max_distance)} m limit")
@@ -104,9 +117,10 @@ def analyze(cons: Constraints, tol: float = TOL, grid_cells: int = GRID_CELLS) -
     hi = (cons.bounds_hi[0], cons.bounds_hi[1], min(cons.bounds_hi[2], cons.max_altitude))
 
     # 3. one obstacle closing the whole cross-section
-    wall = _separating_obstacle(cons, lo, hi, tol)
-    if wall:
-        return FeasibilityReport(True, "WALL_SEPARATES_START_GOAL", wall, evidence)
+    for (a, _, _), (b, _, _), leg in zip(places[:-1], places[1:], cons.legs()):
+        wall = _separating_obstacle(leg, lo, hi, tol, names.get(a, a), names.get(b, b))
+        if wall:
+            return FeasibilityReport(True, "WALL_SEPARATES_START_GOAL", wall, evidence)
     evidence.append("no single obstacle (inflated by the clearance) closes the whole cross-section")
 
     # 4. conservative grid connectivity
@@ -179,7 +193,7 @@ def _inside_cross_section(ob, k: int, lo, hi) -> bool:
     return all(ob.hi[m] > lo[m] and ob.lo[m] < hi[m] for m in range(3) if m != k)
 
 
-def _separating_obstacle(cons: Constraints, lo, hi, tol: float) -> str | None:
+def _separating_obstacle(cons: Constraints, lo, hi, tol: float, a_name: str = "start", b_name: str = "goal") -> str | None:
     c = cons.clearance
     if c <= tol:
         return None  # with zero clearance a route may slide along a surface
@@ -205,7 +219,7 @@ def _separating_obstacle(cons: Constraints, lo, hi, tol: float) -> str | None:
                     f"Obstacle '{ob.id}' closes the whole passage: for {AXES[a]} between {_g(ob.lo[a])} and "
                     f"{_g(ob.hi[a])} every point of the allowed space ({AXES[b]} {_g(lo[b])}-{_g(hi[b])}, "
                     f"{AXES[d]} {_g(lo[d])}-{_g(hi[d])}{alt}) is at most {worst:.3f} m from it, less than the "
-                    f"{_g(c)} m clearance. The start ({AXES[a]} = {_g(s)}) and the goal ({AXES[a]} = {_g(g)}) "
+                    f"{_g(c)} m clearance. The {a_name} ({AXES[a]} = {_g(s)}) and the {b_name} ({AXES[a]} = {_g(g)}) "
                     f"lie on opposite sides, so every route would have to cross it."
                 )
     return None
@@ -277,18 +291,22 @@ def _grid_separation(cons: Constraints, lo, hi, tol: float, max_cells: int) -> s
         blocked |= cell
 
     free = ~blocked
-    s_cells = _cells_containing(cons.start, lo, h, n)
-    g_cells = _cells_containing(cons.goal, lo, h, n)
-    reach = np.zeros_like(free)
-    goal_mask = np.zeros_like(free)
-    reach[np.ix_(*s_cells)] = True
-    goal_mask[np.ix_(*g_cells)] = True
-    reach &= free
+    masks = []
+    places = cons.mission_points()
+    for _, p, _ in places:
+        mask = np.zeros_like(free)
+        mask[np.ix_(*_cells_containing(p, lo, h, n))] = True
+        masks.append(mask & free)
+    reach = masks[0].copy()
+    waiting = list(range(1, len(places)))
     if not reach.any():
         return None  # cannot happen for a valid start; be conservative
     count = int(reach.sum())
     while True:
-        if (reach & goal_mask).any():
+        for i in [i for i in waiting if (reach & masks[i]).any()]:
+            reach |= masks[i]  # the route may pass from one cell to the next through the point itself
+            waiting.remove(i)
+        if not waiting:
             return None
         reach = _dilate(reach) & free
         new_count = int(reach.sum())
@@ -296,9 +314,11 @@ def _grid_separation(cons: Constraints, lo, hi, tol: float, max_cells: int) -> s
             break
         count = new_count
     ids = ", ".join(sorted(blockers)) or "the obstacles"
+    lost = places[waiting[0]][0]
+    lost = "goal" if lost == "Goal" else lost
     return (
-        f"Start and goal lie in different connected regions of a conservative over-approximation of the "
+        f"Start and {lost} lie in different connected regions of a conservative over-approximation of the "
         f"free space ({n[0]}x{n[1]}x{n[2]} cells; a cell is removed only when every point in it is within "
         f"the {_g(cons.clearance)} m clearance of an obstacle or inside one). Obstacles {ids} together "
-        f"with the clearance therefore separate start from goal."
+        f"with the clearance therefore separate start from {lost}."
     )
