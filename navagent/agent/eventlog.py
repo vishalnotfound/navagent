@@ -1,19 +1,21 @@
-"""Structured run log: one JSON object per line in ``logs/<run_id>.jsonl``."""
+"""Structured run events: passed to a listener and, if wanted, one JSON object per line in a file."""
 from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 class EventLog:
-    def __init__(self, log_dir: Path | None, run_id: str) -> None:
+    def __init__(
+        self, log_dir: Path | None = None, run_id: str = "run", listener: Callable[[dict], None] | None = None
+    ) -> None:
         self.run_id = run_id
+        self.listener = listener
         self.seq = 0
         self.path: Path | None = None
         self._fh = None
-        self.counts: dict[str, int] = {}
         if log_dir is not None:
             try:
                 log_dir.mkdir(parents=True, exist_ok=True)
@@ -24,7 +26,6 @@ class EventLog:
 
     def __call__(self, event: str, **data: Any) -> None:
         self.seq += 1
-        self.counts[event] = self.counts.get(event, 0) + 1
         record = {
             "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
             "run_id": self.run_id,
@@ -38,6 +39,8 @@ class EventLog:
                 self._fh.flush()
             except OSError:
                 pass
+        if self.listener is not None:
+            self.listener(record)
 
     def close(self) -> None:
         if self._fh is not None:
