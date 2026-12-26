@@ -1,4 +1,4 @@
-"""The tools the LLM can call, their schemas, and bounded-retry execution."""
+"""The tools the model can call, their schemas, and bounded-retry execution."""
 from __future__ import annotations
 
 import json
@@ -10,8 +10,9 @@ from typing import Any, Callable
 from .. import MAX_TOOL_RETRIES
 from ..config import Settings
 from ..describe import describe_route
-from ..errors import MalformedInputError, SimulatedToolFailure, ToolInputError
+from ..errors import MalformedInputError, ToolInputError
 from ..feasibility import analyze
+from ..flight import mission_time
 from ..llm.base import ToolCall
 from ..nl import interpret
 from ..planning import STRATEGIES, generate
@@ -20,10 +21,15 @@ from ..scene import (
     PREFERENCES,
     load_scene,
     number,
+    parse_battery,
     parse_obstacle,
     parse_preference,
+    parse_reserve,
+    parse_speed,
+    parse_stops,
     point,
     resolve_scene_ref,
+    scene_names,
 )
 from ..validation import validate_route
 from .eventlog import EventLog, trim
@@ -32,6 +38,17 @@ from .state import AgentState
 MAX_CONFLICT_REJECTIONS = 3  # finish refusals for an unapplied request before the agent gives up
 
 _POINT = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] in metres"}
+
+
+_STOP = {
+    "type": "object",
+    "properties": {
+        "over": {"type": "string", "description": "Obstacle id: visit the air just above it. Use this or 'at'."},
+        "at": _POINT,
+        "id": {"type": "string", "description": "Optional name."},
+        "hover_s": {"type": "number", "description": "Seconds to hover there (default 0)."},
+    },
+}
 
 
 def _fn(name: str, description: str, properties: dict, required: list[str] | None = None) -> dict:
@@ -45,7 +62,7 @@ def _fn(name: str, description: str, properties: dict, required: list[str] | Non
     }
 
 
-def tool_specs() -> list[dict]:
+def tool_specs(max_attempts: int = 12) -> list[dict]:
     strategies = " ".join(f"[{k}] {v}" for k, v in STRATEGIES.items())
     return [
         _fn("get_state", "Current constraints, preference, validated routes and attempts used.", {}),
@@ -62,12 +79,12 @@ def tool_specs() -> list[dict]:
                 "goal": _POINT,
                 "obstacles_from_scene": {
                     "type": "string",
-                    "description": "Replace the obstacle set with the obstacles of another scene file in the scene "
-                    "folder, e.g. 'case B'. Other constraints are kept.",
+                    "description": "Replace the obstacle set with the obstacles of another scene, by name. Other "
+                    "constraints are kept.",
                 },
                 "load_scene": {
                     "type": "string",
-                    "description": "Replace ALL constraints with another scene file, e.g. 'case C'. Only when the "
+                    "description": "Switch to another scene, by name, replacing ALL constraints. Only when the "
                     "user switches scenes entirely.",
                 },
                 "add_obstacles": {
@@ -79,6 +96,20 @@ def tool_specs() -> list[dict]:
                     },
                 },
                 "remove_obstacle_ids": {"type": "array", "items": {"type": "string"}},
+                "add_stops": {
+                    "type": "array",
+                    "items": _STOP,
+                    "description": "Places to visit between start and goal, in order. They go after the stops already "
+                    "planned; a stop that is already planned moves to its new place in the order.",
+                },
+                "stops_first": {"type": "boolean", "description": "Put add_stops before the stops already planned."},
+                "stops": {"type": "array", "items": _STOP, "description": "Replace the whole list of stops; [] removes them all."},
+                "remove_stop_ids": {"type": "array", "items": {"type": "string"}},
+                "hover_s": {"type": "number", "description": "Seconds to hover at every stop."},
+                "return_to_start": {"type": "boolean", "description": "Fly back to the start after the goal."},
+                "speed": {"type": "number", "description": "Cruise speed in m/s."},
+                "battery_min": {"type": "number", "description": "Minutes of flight on a full battery."},
+                "battery_reserve": {"type": "number", "description": "Percent of the battery to keep in reserve."},
             },
         ),
         _fn(
@@ -89,7 +120,7 @@ def tool_specs() -> list[dict]:
         ),
         _fn(
             "generate_routes",
-            "One planning attempt (max 12 per request): run a deterministic route generator, then validate every "
+            f"One planning attempt (max {max_attempts} per request): run a deterministic route generator, then validate every "
             "candidate against bounds, altitude, clearance and distance. Valid routes join the pool; rejected ones "
             f"come back with their failed checks. Strategies: {strategies}",
             {
@@ -132,35 +163,56 @@ def tool_specs() -> list[dict]:
     ]
 
 
-class FaultInjector:
-    """Simulated tool failures, e.g. NAV_FAULT_INJECTION="generate_routes:2" fails the first two calls."""
-
-    def __init__(self, spec: str = "") -> None:
-        self.remaining: dict[str, float] = {}
-        for part in (spec or "").split(","):
-            if ":" in part:
-                tool, count = part.split(":", 1)
-                count = count.strip().lower()
-                self.remaining[tool.strip()] = math.inf if count in ("always", "all", "inf") else float(int(count))
-
-    def check(self, tool: str) -> None:
-        if self.remaining.get(tool, 0) > 0:
-            self.remaining[tool] -= 1
-            raise SimulatedToolFailure(f"simulated failure of {tool} (fault injection)")
-
-
 def _r3(v: float) -> float | None:
     return round(v, 3) if math.isfinite(v) else None
 
 
+def _with_obstacles(cons: Constraints, obstacles: tuple) -> Constraints:
+    """Change the obstacles; stops over an obstacle that is gone go with it."""
+    ids = {o.id for o in obstacles}
+    return replace(cons, obstacles=obstacles, stops=tuple(s for s in cons.stops if s.over is None or s.over in ids))
+
+
+def _change_stops(args: dict, cons: Constraints) -> Constraints:
+    def read(key: str) -> list:
+        items = args[key]
+        if not isinstance(items, list) or not all(isinstance(s, dict) for s in items):
+            raise ToolInputError(f"{key} must be a list of stops, each with 'over' or 'at'")
+        taken = {s.id for s in cons.stops} if key == "add_stops" else set()
+        named = []
+        for s in items:
+            sid, n = s.get("id") or s.get("over"), 1
+            while not sid or (s.get("over") is None and not s.get("id") and sid in taken):
+                sid, n = f"Stop {n}", n + 1
+            taken.add(sid)
+            named.append({**s, "id": sid})
+        return list(parse_stops(named, cons.obstacle_ids, key))
+
+    stops = list(cons.stops)
+    if args.get("stops") is not None:
+        stops = read("stops")
+    if args.get("remove_stop_ids") is not None:
+        ids = args["remove_stop_ids"]
+        known = [s.id for s in stops]
+        if not isinstance(ids, list) or not all(i in known for i in ids):
+            raise ToolInputError(f"remove_stop_ids must name current stops ({', '.join(known) or 'there are none'})")
+        stops = [s for s in stops if s.id not in ids]
+    if args.get("add_stops") is not None:
+        added = read("add_stops")
+        old = [s for s in stops if s.id not in {a.id for a in added}]
+        stops = added + old if args.get("stops_first") else old + added
+    if args.get("hover_s") is not None:
+        stops = [replace(s, hover_s=number(args["hover_s"], "hover_s")) for s in stops]
+    return replace(cons, stops=parse_stops([s.to_json() for s in stops], cons.obstacle_ids))
+
+
 class ToolBox:
-    def __init__(self, state: AgentState, settings: Settings, log: EventLog, faults: FaultInjector | None = None) -> None:
+    def __init__(self, state: AgentState, settings: Settings, log: EventLog) -> None:
         self.state = state
         self.initial_constraints = state.constraints
         self.settings = settings
         self.log = log
-        self.faults = faults or FaultInjector()
-        self.specs = tool_specs()
+        self.specs = tool_specs(state.max_attempts)
         self.request_input_error: str | None = None  # the request names something that does not exist
         self._conflict_rejections = 0
         self._handlers: dict[str, Callable[[dict], dict]] = {
@@ -215,7 +267,6 @@ class ToolBox:
                     failed_try=attempt + 1,
                     max_retries=MAX_TOOL_RETRIES,
                     error=f"{type(exc).__name__}: {exc}",
-                    simulated=isinstance(exc, SimulatedToolFailure),
                 )
                 if not can_retry:
                     if name == "generate_routes":
@@ -245,7 +296,8 @@ class ToolBox:
         """Resolve changes without mutating the session or route pool."""
         allowed = {
             "preference", "max_altitude", "max_distance", "clearance", "start", "goal",
-            "obstacles_from_scene", "load_scene", "add_obstacles", "remove_obstacle_ids",
+            "obstacles_from_scene", "load_scene", "add_obstacles", "remove_obstacle_ids", "add_stops", "stops_first",
+            "stops", "remove_stop_ids", "hover_s", "return_to_start", "speed", "battery_min", "battery_reserve",
         }
         unknown = sorted(set(args) - allowed)
         if unknown:
@@ -260,8 +312,8 @@ class ToolBox:
                 changes.append({"field": "scene", "from": st.scene_id, "to": scene.id, "source": path.name})
             if args.get("obstacles_from_scene") is not None:
                 path, scene = self._load(args["obstacles_from_scene"])
-                new = replace(new, obstacles=scene.constraints.obstacles)
-                changes.append({"field": "obstacles", "from": old.obstacle_ids, "to": scene.constraints.obstacle_ids, "source": path.name})
+                new = _with_obstacles(new, scene.constraints.obstacles)
+                changes.append({"field": "obstacles", "from": old.obstacle_ids, "to": scene.constraints.obstacle_ids, "source": f"from {scene.id}"})
             if args.get("remove_obstacle_ids") is not None:
                 ids = args["remove_obstacle_ids"]
                 if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
@@ -269,7 +321,7 @@ class ToolBox:
                 missing = [i for i in ids if i not in new.obstacle_ids]
                 if missing:
                     raise ToolInputError(f"no obstacle with id {', '.join(missing)} (current: {', '.join(new.obstacle_ids)})")
-                new = replace(new, obstacles=tuple(o for o in new.obstacles if o.id not in ids))
+                new = _with_obstacles(new, tuple(o for o in new.obstacles if o.id not in ids))
                 changes.append({"field": "obstacles", "from": old.obstacle_ids, "to": new.obstacle_ids, "source": "removed " + ", ".join(ids)})
             if args.get("add_obstacles") is not None:
                 items = args["add_obstacles"]
@@ -298,6 +350,22 @@ class ToolBox:
                     if value != getattr(new, key):
                         changes.append({"field": key, "from": list(getattr(new, key)), "to": list(value)})
                         new = replace(new, **{key: value})
+            new = _change_stops(args, new)
+            # stops can also go because their obstacle did
+            if new.stops != old.stops and not (changes and changes[0]["field"] == "scene"):
+                changes.append({"field": "stops", "from": [s.id for s in old.stops], "to": [s.id for s in new.stops],
+                                "source": ", ".join(s.id for s in new.stops) or "none"})
+            if args.get("return_to_start") is not None:
+                back = args["return_to_start"]
+                if not isinstance(back, bool):
+                    raise ToolInputError("return_to_start must be true or false")
+                changes.append({"field": "return_to_start", "from": new.return_to_start, "to": back})
+                new = replace(new, return_to_start=back)
+            for key, parse in (("speed", parse_speed), ("battery_min", parse_battery), ("battery_reserve", parse_reserve)):
+                if args.get(key) is not None:
+                    value = parse(args[key], key)
+                    changes.append({"field": key, "from": getattr(new, key), "to": value})
+                    new = replace(new, **{key: value})
             if args.get("preference") is not None:
                 pref = parse_preference(args["preference"])
                 if pref != new.preference:
@@ -308,7 +376,8 @@ class ToolBox:
 
         # Two scenes can use identical obstacle IDs for different boxes.
         changes = [c for c in changes if c["from"] != c["to"] or c["field"] == "scene"
-                   or (c["field"] == "obstacles" and old.obstacles != new.obstacles)]
+                   or (c["field"] == "obstacles" and old.obstacles != new.obstacles)
+                   or (c["field"] == "stops" and old.stops != new.stops)]
         return new, changes
 
     def _update_constraints(self, args: dict) -> dict:
@@ -328,6 +397,7 @@ class ToolBox:
         out: dict[str, Any] = {"ok": True, "changes": changes, "preference": new.preference}
         if geometry_changed:
             st.feasibility = None
+            st.stalled_attempts, st.too_long_m = 0, None
             kept, dropped = st.revalidate_pool("is invalid under the new constraints")
             for d in dropped:
                 self.log("validation", candidate=d["id"], valid=False, failed_checks=d["failed_checks"], source="re-validation after constraint change")
@@ -336,7 +406,6 @@ class ToolBox:
         return out
 
     def _check_feasibility(self, args: dict) -> dict:
-        self.faults.check("check_feasibility")
         report = analyze(self.state.constraints)
         self.state.feasibility = report
         self.state.feasibility_key = self.state.constraints.geometry_key()
@@ -372,7 +441,6 @@ class ToolBox:
                 "attempts_remaining": 0,
             }
 
-        self.faults.check("generate_routes")
         # steer new alternatives away from corridors this request already covers; routes carried over
         # from an earlier request were planned for other constraints or another preference, so they
         # are ranked with the rest but do not push the search away from their corridors
@@ -385,6 +453,7 @@ class ToolBox:
         elapsed = time.perf_counter() - t0
         # Commit a batch only after every candidate has been checked.
         reports = [validate_route(c.waypoints, st.constraints) for c in candidates]
+        known = len(st.selection()[0])
         st.attempts += 1
         attempt = st.attempts
         self.log("attempt", attempt=attempt, strategy=strategy, num_routes=num_routes, extra_margin=extra, exact_clearance=exact)
@@ -423,6 +492,7 @@ class ToolBox:
             entries.append(entry)
 
         selection, _ = st.selection()
+        st.note_attempt(reports, new_route=len(selection) > known)
         result: dict[str, Any] = {
             "ok": True,
             "attempt": attempt,
@@ -431,6 +501,7 @@ class ToolBox:
             "candidates": entries,
             "valid_routes_in_pool": len(st.pool),
             "distinct_routes": len(selection),
+            "search_converged": st.converged,
             "selected_route_ids": [r.id for r in selection],
             "generator_seconds": round(elapsed, 3),
         }
@@ -449,6 +520,8 @@ class ToolBox:
                     "id": r.id,
                     "length_m": _r3(r.length_m),
                     "min_clearance_m": _r3(r.min_clearance_m),
+                    "duration_s": round(mission_time(r.waypoints, st.constraints), 1),
+                    "over_battery": r.over_battery,
                     "waypoints": len(r.waypoints),
                     "passes": describe_route(r.waypoints, st.constraints),
                 }
@@ -487,7 +560,7 @@ class ToolBox:
                     "hint": "Apply the missing changes with update_constraints, then recheck feasibility and routes."}
         selection, _ = st.selection()
         proven = st.feasibility_current() and st.feasibility.proven_infeasible
-        can_continue = len(selection) < 3 and not proven and st.attempts < st.max_attempts
+        can_continue = len(selection) < 3 and not proven and not st.converged and st.attempts < st.max_attempts
         warnings = [] if st.finish_warned else self._consistency_warnings()
         if can_continue:
             warnings.append(
@@ -511,17 +584,23 @@ class ToolBox:
         st.finish_summary = summary or None
         return {"ok": True, "accepted": True}
 
+    def _intents(self) -> dict[str, Any]:
+        initial = self.initial_constraints
+        return interpret(self.state.request, initial.obstacle_ids, scene_names(self.state.scene_dir),
+                         [s.id for s in initial.stops])
+
     def request_conflicts(self) -> list[str]:
         """Check explicit requests against the final state, even on an implicit stop."""
         initial = self.initial_constraints
-        intents = interpret(self.state.request, initial.obstacle_ids)
+        intents = self._intents()
         try:
             expected, changes = self._propose_constraints(intents, initial)
         except ToolInputError as exc:
             self.request_input_error = str(exc)
             return [f"The request cannot be applied: {exc}."]
         actual = self.state.constraints
-        fields = {"start", "goal", "max_altitude", "max_distance", "clearance", "preference"}
+        fields = {"start", "goal", "max_altitude", "max_distance", "clearance", "preference", "return_to_start", "speed",
+                  "battery_min", "battery_reserve"}
         if "load_scene" in intents:
             if self.state.scene_id != changes[0]["to"]:
                 return [f"Load the requested scene {intents['load_scene']}."]
@@ -535,16 +614,22 @@ class ToolBox:
         if intents.keys() & {"load_scene", "obstacles_from_scene", "remove_obstacle_ids", "add_obstacles"}:
             if set(expected.obstacles) != set(actual.obstacles):
                 conflicts.append("Apply the requested obstacle IDs and box coordinates.")
+        if intents.keys() & {"add_stops", "stops", "remove_stop_ids", "hover_s"}:
+            places = [[(s.over or s.at, s.hover_s) for s in c.stops] for c in (expected, actual)]
+            if places[0] != places[1]:
+                wanted = json.dumps([s.to_json() for s in expected.stops])
+                conflicts.append(f"The stops should be {wanted} (set them with 'stops').")
         return conflicts
 
     def _consistency_warnings(self) -> list[str]:
         """Unrecognized wording can still be understood by a live model."""
         st = self.state
         out: list[str] = []
-        requested = set(interpret(st.request, self.initial_constraints.obstacle_ids))
+        requested = set(self._intents())
         implied = {
             "obstacles": {"obstacles_from_scene", "remove_obstacle_ids", "add_obstacles", "load_scene"},
             "scene": {"load_scene"},
+            "stops": {"add_stops", "stops", "remove_stop_ids", "hover_s", "load_scene", "remove_obstacle_ids", "obstacles_from_scene"},
         }
         for ch in st.changes:
             f = ch["field"]
