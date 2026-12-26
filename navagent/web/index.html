@@ -2,84 +2,102 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>NavAgent</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body data-tab="plan">
-
-<header>
-  <strong class="brand"><img src="/icon.svg" alt="" width="22" height="22">NavAgent</strong>
-  <label class="picker"><span class="sr">Scene</span><select id="scene-select"></select></label>
-  <span id="dirty" class="dirty" hidden>Edited</span>
-  <button id="save" class="quiet" disabled>Save</button>
-  <button id="undo" class="quiet" disabled title="Undo the last scene edit (Ctrl+Z)">Undo</button>
-  <div class="menu">
-    <button id="menu-button" class="quiet" aria-expanded="false" aria-controls="menu">More</button>
-    <div id="menu" hidden>
-      <button data-do="new">New scene</button>
-      <button data-do="rename">Rename scene</button>
-      <button data-do="copy">Save as a copy</button>
-      <button data-do="revert">Revert to saved</button>
-      <button data-do="import">Import scene file</button>
-      <button data-do="export">Export scene file</button>
-      <button data-do="delete" class="danger">Delete scene</button>
-    </div>
-  </div>
-  <label class="picker provider"><span>Planner</span><select id="provider"></select></label>
-</header>
-
-<nav class="tabs" aria-label="Panels">
-  <button data-tab="plan" aria-pressed="true">Plan</button>
-  <button data-tab="scene" aria-pressed="false">Scene</button>
-</nav>
-
 <main>
-  <section id="scene-panel" aria-label="Scene">
-    <p id="problem" class="problem" role="status" hidden></p>
-    <form id="scene-form" autocomplete="off"></form>
-    <div class="list-head"><h2>Obstacles <span id="obstacle-count"></span></h2><button id="add-obstacle" class="quiet">Add</button></div>
-    <ul id="obstacles"></ul>
-  </section>
-
-  <section id="stage" aria-label="3D view">
+  <div id="stage">
     <canvas id="view" tabindex="0" aria-label="3D view of the scene. Arrow keys turn it, plus and minus zoom."></canvas>
     <div id="labels" aria-hidden="true"></div>
-    <div class="view-tools">
-      <div class="segments" role="group" aria-label="Camera">
+  </div>
+
+  <div id="card">
+    <header>
+      <label class="title"><span class="sr">Scene</span><select id="scene-select"></select></label>
+      <div class="menu">
+        <button id="menu-button" class="round" aria-label="Scene menu" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg></button>
+        <div id="menu" hidden>
+          <button data-do="new">New scene</button>
+          <button data-do="rename">Rename scene</button>
+          <button data-do="copy">Save as a copy</button>
+          <button data-do="revert">Revert to saved</button>
+          <button data-do="import">Import scene file</button>
+          <button data-do="export">Export scene file</button>
+          <button data-do="delete" class="danger">Delete scene</button>
+        </div>
+      </div>
+    </header>
+    <nav class="tabs segments" aria-label="Panels">
+      <button data-tab="plan" aria-pressed="true">Plan</button>
+      <button data-tab="scene" aria-pressed="false">Scene</button>
+    </nav>
+
+    <section id="plan-panel" aria-label="Plan">
+      <div id="turns" aria-live="polite"></div>
+      <form id="composer">
+        <div id="suggestions"></div>
+        <div class="ask">
+          <label class="sr" for="request">Request</label>
+          <textarea id="request" rows="1" placeholder="Where should it fly?"></textarea>
+          <button type="submit" id="send" class="primary">Plan</button>
+        </div>
+        <div class="under">
+          <label><span class="sr">Planner</span><select id="provider"></select></label>
+          <button type="button" id="clear" class="quiet">New conversation</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="scene-panel" aria-label="Scene">
+      <p id="problem" class="problem" role="status" hidden></p>
+      <form id="ends-form" class="fields" autocomplete="off"></form>
+      <div class="list-head"><h2>Stops <span id="stop-count"></span></h2><button id="add-stop" class="quiet">Add</button></div>
+      <ol id="stops" class="items"></ol>
+      <label class="check"><span>Return to start</span><input type="checkbox" id="return" class="switch"></label>
+      <div class="list-head"><h2>Obstacles <span id="obstacle-count"></span></h2><button id="add-obstacle" class="quiet">Add</button></div>
+      <ul id="obstacles" class="items"></ul>
+      <h2 class="group">Limits</h2>
+      <form id="limits-form" class="fields" autocomplete="off"></form>
+      <label class="check"><span>Show clearance zones</span><input type="checkbox" id="show-clearance" class="switch"></label>
+      <h2 class="group">Drone</h2>
+      <form id="drone-form" class="fields" autocomplete="off"></form>
+      <p class="help">In the 3D view, drag to turn, scroll or pinch to zoom, and right-drag to pan. Start, goal and stops can be dragged. Click an obstacle first, then drag it.</p>
+    </section>
+  </div>
+
+  <div id="over">
+    <div id="tools">
+      <div class="segments floating" role="group" aria-label="Camera">
         <button data-view="3d">3D</button><button data-view="top">Top</button><button data-view="side">Side</button>
       </div>
-      <label class="check"><input type="checkbox" id="show-clearance"> Clearance zones</label>
+      <div id="edits" class="floating"><span id="dirty" hidden>Edited</span><button id="undo" class="quiet" disabled title="Undo the last scene edit (Ctrl+Z)">Undo</button><button id="save" class="quiet strong" disabled>Save</button></div>
     </div>
-    <p id="hint" class="hint">Drag to turn, scroll to zoom, right-drag to pan. Click an obstacle, then drag to move it.</p>
-    <div id="player" hidden>
-      <button id="play" aria-label="Fly the route">Fly</button>
-      <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Position along the route">
-      <dl><div><dt>Distance</dt><dd id="p-dist"></dd></div><div><dt>Altitude</dt><dd id="p-alt"></dd></div><div><dt>Clearance</dt><dd id="p-clr"></dd></div></dl>
-    </div>
-  </section>
-
-  <section id="plan-panel" aria-label="Plan">
-    <div id="turns" aria-live="polite"></div>
-    <form id="composer">
-      <div id="suggestions"></div>
-      <label class="sr" for="request">Request</label>
-      <textarea id="request" rows="2" placeholder="Describe the route you need"></textarea>
-      <div class="composer-row">
-        <button type="button" id="clear" class="quiet">New conversation</button>
-        <button type="submit" id="send" class="primary">Plan</button>
+    <div id="room"></div>
+    <div id="player" class="floating" hidden>
+      <button id="play" class="primary round" aria-label="Fly the route"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="when-idle" d="M6.5 4.2v11.6c0 .6.7 1 1.200.6l8.500-5.700c.5-.3.5-1 0-1.300L7.700 3.600c-.5-.4-1.200 0-1.200.6z"/><path class="when-flying" d="M5.500 4h3v12h-3zM11.500 4h3v12h-3z"/></svg></button>
+      <div class="track">
+        <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Position along the route">
+        <dl>
+          <div><dt class="sr">Time</dt><dd id="p-time"></dd></div>
+          <div><dt>Distance</dt><dd id="p-dist"></dd></div>
+          <div><dt>Altitude</dt><dd id="p-alt"></dd></div>
+          <div><dt>Clearance</dt><dd id="p-clr"></dd></div>
+        </dl>
       </div>
-    </form>
-  </section>
+      <button id="follow" class="round" aria-label="Follow the drone" title="Follow the drone" aria-pressed="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.800 16.300 16.600c.2.500-.3 1-.8.700L10 14.600l-5.500 2.700c-.5.300-1-.2-.8-.7z"/></svg></button>
+    </div>
+  </div>
 </main>
 
 <dialog id="ask">
   <form method="dialog">
     <p id="ask-text"></p>
     <input id="ask-input" maxlength="60" aria-labelledby="ask-text">
-    <div class="composer-row"><button value="" class="quiet" formnovalidate>Cancel</button><button value="ok" id="ask-ok" class="primary">OK</button></div>
+    <div class="answers"><button value="" formnovalidate>Cancel</button><button value="ok" id="ask-ok" class="primary">OK</button></div>
   </form>
 </dialog>
 <input type="file" id="file" accept=".json,application/json" hidden>
