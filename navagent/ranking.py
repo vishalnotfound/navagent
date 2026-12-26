@@ -3,7 +3,8 @@
 shortest:  ascending length; clearance: descending minimum clearance.
 Primary values within 0.001 m tie; then the other metric (more clearance for
 shortest, shorter length for clearance), then fewer waypoints, then
-lexicographic waypoint order. Only the primary metric has a tie tolerance.
+lexicographic waypoint order. Routes that need more flying time than the battery
+allows (``over_battery``) come after all routes that fit. Only the primary metric has a tie tolerance.
 Rounding is reserved for output.
 """
 from __future__ import annotations
@@ -39,7 +40,13 @@ def _metric_order(a: RankableRoute, b: RankableRoute, preference: str) -> tuple[
     return (0 if tied else (x > y) - (x < y)), (0 if same else (u > v) - (u < v))
 
 
+def _over(r: RankableRoute) -> bool:
+    return getattr(r, "over_battery", False)
+
+
 def compare_routes(a: RankableRoute, b: RankableRoute, preference: str) -> int:
+    if _over(a) != _over(b):
+        return 1 if _over(a) else -1
     primary, secondary = _metric_order(a, b, preference)
     if primary or secondary:
         return primary or secondary
@@ -54,6 +61,8 @@ def rank_routes(routes: Sequence[RankableRoute], preference: str) -> list:
 
 def tie_note(a: RankableRoute, b: RankableRoute, preference: str) -> str | None:
     """Explains a tie-break between consecutive ranks, if one decided the order."""
+    if _over(a) != _over(b):
+        return f"{a.id} fits the battery and {b.id} does not"
     primary, secondary = _metric_order(a, b, preference)
     if primary:
         return None
