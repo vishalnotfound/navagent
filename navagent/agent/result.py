@@ -1,22 +1,24 @@
-"""Build the result.json object (schema/result.schema.json) from the agent state.
+"""Build the result of a request from the agent state.
 
 The status is decided here, by code, from validated routes and proofs:
 
-    3 distinct valid routes                -> ok
-    1-2 routes after 12 attempts           -> partial      (shortfall budget_exhausted)
-    0 routes, infeasibility proven         -> infeasible   (shortfall proven)
-    Incomplete search, generator failed       -> error        (TOOL_FAILURE)
-    Incomplete search, model stopped early          -> error (LLM_FAILURE)
-    0 routes after 12 attempts             -> not_found    (shortfall budget_exhausted)
+    3 distinct valid routes                        -> ok
+    1-2 routes, search converged or budget spent   -> partial
+    0 routes, infeasibility proven                 -> infeasible
+    0 routes, budget spent or limit in the way     -> not_found
+    search cut short by a failing tool or model    -> error
+
+The format is described by ``schema/result.schema.json`` in the package.
 """
 from __future__ import annotations
 
 import math
 from typing import Any
 
-from .. import MAX_ATTEMPTS, SCHEMA_VERSION
-from ..describe import describe_route
+from .. import SCHEMA_VERSION
+from ..describe import describe_alternative, describe_route, join_names, split_legs
 from ..distinct import DISTINCT_MIN_M, SELECTION_TIERS
+from ..flight import clock, mission_time, usable_seconds
 from ..ranking import tie_note
 from ..validation import CHECKS, NO_OBSTACLE_CLEARANCE, TOL, validate_route
 from .state import AgentState, PoolRoute
@@ -35,10 +37,10 @@ def _clr(v: float) -> str:
 
 
 def error_result(
-    scene_id: str, request: str, code: str, message: str, state: AgentState | None = None, extra: dict | None = None
+    scene_id: str, request: Any, code: str, message: str, state: AgentState | None = None
 ) -> dict:
     cons = state.constraints if state is not None else None
-    result: dict[str, Any] = {
+    return {
         "schema_version": SCHEMA_VERSION,
         "scene_id": scene_id or "unknown",
         "request": request if isinstance(request, str) else "",
@@ -48,39 +50,64 @@ def error_result(
         "routes": [],
         "recommended_route_id": None,
         "attempts": state.attempts if state is not None else 0,
-        "max_attempts": MAX_ATTEMPTS,
+        "max_attempts": state.max_attempts if state is not None else 0,
         "error": {"code": code, "message": message},
         "explanation": f"The request could not be completed ({code}): {message}",
     }
-    if extra:
-        result.update(extra)
-    return result
+
+
+_LABELS = {"max_altitude": "altitude limit", "max_distance": "distance limit", "clearance": "clearance",
+           "start": "start", "goal": "goal", "preference": "preference", "speed": "speed",
+           "battery_min": "battery life", "battery_reserve": "battery reserve"}
+_UNITS = {"speed": "m/s", "battery_min": "min", "battery_reserve": "%"}
 
 
 def _fmt_change(c: dict) -> str:
     f = c["field"]
     if f == "obstacles":
-        return f"obstacles {', '.join(c['from']) or 'none'} -> {', '.join(c['to']) or 'none'} ({c.get('source', '')})"
+        return f"obstacles changed ({c['source']})"
     if f == "scene":
-        return f"scene {c['from']} -> {c['to']} ({c.get('source', '')})"
-    if isinstance(c.get("to"), float):
-        return f"{f} {c['from']:g} -> {c['to']:g} m"
-    return f"{f} {c['from']} -> {c['to']}"
+        return f"switched from {c['from']} to {c['to']}"
+    label = _LABELS.get(f, f)
+    if f == "stops":
+        return f"stops: {c['source']}"
+    if f == "return_to_start":
+        return "return to the start" if c["to"] else "end at the goal"
+    if isinstance(c["to"], float):
+        unit = _UNITS.get(f, "m")
+        was = "not set" if c["from"] is None else f"{c['from']:g} {unit}"
+        return f"{label} {c['to']:g} {unit} (was {was})"
+    if isinstance(c["to"], list):
+        return f"{label} moved to ({', '.join(f'{v:g}' for v in c['to'])})"
+    return f"{label} {c['to']} (was {c['from']})"
 
 
-def _route_json(rank: int, r: PoolRoute, state: AgentState) -> dict:
-    return {
+def _route_json(rank: int, r: PoolRoute, state: AgentState, best: PoolRoute) -> dict:
+    cons = state.constraints
+    out = {
         "id": f"R{rank}",
         "rank": rank,
         "waypoints": [list(p) for p in r.waypoints],
         "length_m": _r3(r.length_m),
         "min_clearance_m": _r3(r.min_clearance_m),
+        "duration_s": round(mission_time(r.waypoints, cons), 1),
+        "over_battery": r.over_battery,
         "validation": {"status": "valid", "checks": {c: True for c in CHECKS}},
         "candidate_id": r.id,
         "strategy": r.strategy,
         "origin": r.origin,
-        "passes": describe_route(r.waypoints, state.constraints),
+        "passes": describe_alternative(r.waypoints, best.waypoints, cons) if cons.is_mission and r is not best
+                  else describe_route(r.waypoints, cons),
     }
+    if cons.is_mission:
+        out["legs"] = []
+        end = 0
+        for name, leg, wps in split_legs(r.waypoints, cons):
+            end += len(wps) - 1
+            rep = validate_route(wps, leg)
+            out["legs"].append({"to": name, "last_waypoint": end, "length_m": _r3(rep.length_m),
+                                "min_clearance_m": _r3(rep.min_clearance_m)})
+    return out
 
 
 def build_result(state: AgentState, agent_info: dict) -> dict:
@@ -95,12 +122,22 @@ def build_result(state: AgentState, agent_info: dict) -> dict:
 
     if n == 3:
         status = "ok"
-    elif n and state.attempts >= MAX_ATTEMPTS:
+    elif n and state.attempts >= state.max_attempts:
         status = "partial"
         shortfall = {
             "kind": "budget_exhausted",
             "code": "SEARCH_BUDGET_EXHAUSTED",
-            "reason": f"Found {n} distinct valid route(s) after all {MAX_ATTEMPTS} attempts. More may exist.",
+            "reason": f"Found {n} distinct valid route(s) after all {state.max_attempts} attempts. More may exist.",
+        }
+    elif n and state.converged:
+        status = "partial"
+        shortfall = {
+            "kind": "converged",
+            "code": "DISTANCE_LIMIT" if state.too_long_m is not None else "NO_NEW_CORRIDORS",
+            "reason": f"Found {n} distinct valid route(s); " + (
+                f"the other routes found are longer than the {cons.max_distance:g} m distance limit."
+                if state.too_long_m is not None else
+                f"the last {state.stalled_attempts} attempts found no new corridor. More may exist."),
         }
     elif feas is not None and feas.proven_infeasible:
         status = "infeasible"
@@ -111,11 +148,19 @@ def build_result(state: AgentState, agent_info: dict) -> dict:
             "code": "TOOL_FAILURE",
             "message": f"Route generation failed after bounded retries. Last error: {state.generator_error}",
         }
-    elif state.attempts < MAX_ATTEMPTS:
+    elif not n and state.converged:  # only the distance limit is in the way
+        status = "not_found"
+        shortfall = {
+            "kind": "converged",
+            "code": "DISTANCE_LIMIT",
+            "reason": f"The shortest route found is {state.too_long_m:.1f} m long, over the {cons.max_distance:g} m distance "
+            f"limit. Raise the limit to {math.ceil(state.too_long_m)} m to allow it.",
+        }
+    elif state.attempts < state.max_attempts:
         status = "error"
         error = {
             "code": "LLM_FAILURE",
-            "message": f"The model stopped after {state.attempts} of {MAX_ATTEMPTS} attempts "
+            "message": f"The model stopped after {state.attempts} of {state.max_attempts} attempts "
                        f"with {n} distinct valid route(s) and no proof of infeasibility ({state.stop_reason}).",
         }
     else:
@@ -128,7 +173,7 @@ def build_result(state: AgentState, agent_info: dict) -> dict:
             f"be proven. {why}",
         }
 
-    routes = [_route_json(i, r, state) for i, r in enumerate(selection, 1)] if status in ("ok", "partial") else []
+    routes = [_route_json(i, r, state, selection[0]) for i, r in enumerate(selection, 1)] if status in ("ok", "partial") else []
     rejected = [
         {k: rj[k] for k in ("id", "waypoints", "failed_checks", "strategy", "attempt", "origin")}
         for rj in state.rejected
@@ -146,7 +191,7 @@ def build_result(state: AgentState, agent_info: dict) -> dict:
         "recommended_route_id": routes[0]["id"] if routes else None,
         "rejected_routes": rejected,
         "attempts": state.attempts,
-        "max_attempts": MAX_ATTEMPTS,
+        "max_attempts": state.max_attempts,
     }
     if shortfall:
         result["shortfall"] = shortfall
@@ -163,8 +208,8 @@ def build_result(state: AgentState, agent_info: dict) -> dict:
                 pairs.append({"routes": [f"R{i + 1}", f"R{j + 1}"], "separation_m": [_r3(dab), _r3(dba)]})
         mode, threshold = SELECTION_TIERS[tier or 0]
         result["distinctness"] = {
-            "rule": f"some point of one route is >= {DISTINCT_MIN_M} m from every point of the other (0.02 m sampling)",
-            "selection_threshold": f"{threshold} m in {'both directions' if mode == 'both' else 'at least one direction'}",
+            "rule": f"some point of one route is at least {DISTINCT_MIN_M * cons.scale:.1f} m from every point of the other",
+            "selection_threshold": f"{threshold * cons.scale:.2f} m in {'both directions' if mode == 'both' else 'at least one direction'}",
             "pairs": pairs,
         }
     if feas is not None:
@@ -185,57 +230,36 @@ def _explain(state, status, selection, routes, shortfall, error, feas) -> str:
     cons = state.constraints
     parts: list[str] = []
     if state.changes:
-        parts.append("Applied: " + "; ".join(_fmt_change(c) for c in state.changes) + "; all other constraints kept.")
+        parts.append("Applied: " + "; ".join(_fmt_change(c) for c in state.changes) + ".")
     if status in ("ok", "partial"):
         r1 = selection[0]
         label = "shortest" if cons.preference == "shortest" else "highest-clearance"
+        among = f"the {label} of {len(selection)} distinct routes" if len(selection) > 1 else "the only route found"
         parts.append(
-            f"R1 is recommended as the {label} of {len(selection)} distinct valid route{'s' if len(selection) > 1 else ''}: "
-            f"{r1.length_m:.3f} m long with a minimum clearance of {_clr(r1.min_clearance_m)} ({routes[0]['passes']})."
+            f"R1 is recommended as {among}: {r1.length_m:.3f} m long, minimum clearance {_clr(r1.min_clearance_m)}, "
+            f"{routes[0]['passes']}."
         )
-        for i, r in enumerate(selection[1:], 2):
-            parts.append(f"R{i}: {r.length_m:.3f} m, clearance {_clr(r.min_clearance_m)} ({routes[i - 1]['passes']}).")
         if len(routes) > 1:
             r2 = selection[1]
             note = tie_note(r1, r2, cons.preference)
             if note:
                 parts.append(note.replace(r1.id, "R1").replace(r2.id, "R2") + ".")
             elif cons.preference == "shortest":
-                parts.append(f"R1 is {r2.length_m - r1.length_m:.3f} m shorter than R2.")
+                parts.append(f"It is {r2.length_m - r1.length_m:.2f} m shorter than R2.")
             else:
-                parts.append(f"R1 keeps {r1.min_clearance_m - r2.min_clearance_m:.3f} m more clearance than R2.")
+                parts.append(f"It keeps {r1.min_clearance_m - r2.min_clearance_m:.2f} m more clearance than R2.")
+        parts.append(f"Flight time is about {clock(routes[0]['duration_s'])} at {cons.speed:g} m/s.")
+        if r1.over_battery:  # routes that fit come first, so none does
+            parts.append(f"This is more than the battery allows: {clock(usable_seconds(cons))} after the "
+                         f"{cons.battery_reserve:g}% reserve.")
         touching = [f"R{i}" for i, r in enumerate(selection, 1) if abs(r.min_clearance_m - cons.clearance) <= TOL]
         if touching:
             parts.append(
-                f"{', '.join(touching)} {'keeps' if len(touching) == 1 else 'keep'} exactly the required "
-                f"{cons.clearance:g} m clearance at the tightest point, which counts as valid (tolerance 1e-6 m)."
+                f"{join_names(touching)} {'keeps' if len(touching) == 1 else 'keep'} exactly the required "
+                f"{cons.clearance:g} m clearance at the tightest point, with nothing to spare."
             )
-        carried = [r for r in state.pool if "carried over" in r.origin and r not in selection]
-        if carried and any(c["field"] == "preference" for c in state.changes):
-            best = max(carried, key=lambda r: r.min_clearance_m if cons.preference == "clearance" else -r.length_m)
-            metric = (
-                f"the best of them keeps {best.min_clearance_m:.3f} m clearance"
-                if cons.preference == "clearance"
-                else f"the shortest of them is {best.length_m:.3f} m"
-            )
-            parts.append(
-                f"The {len(carried)} valid route(s) kept from the previous request were re-ranked too; {metric}, "
-                "so the routes above replace them."
-            )
-        if shortfall:
-            parts.append(shortfall["reason"])
-    elif status == "infeasible":
-        parts.append(f"No valid route exists. {shortfall['reason']}")
-    elif status == "not_found":
+    if shortfall:
         parts.append(shortfall["reason"])
-    elif status == "error" and error:
-        parts.append(f"The request failed: {error['message']}.")
-    reported = [rj for rj in state.rejected if rj["failed_checks"]]
-    if reported:
-        ex = reported[0]
-        parts.append(
-            f"{len(reported)} candidate route(s) failed validation and were rejected "
-            f"(e.g. {ex['id']}: {', '.join(ex['failed_checks'])})."
-        )
-    parts.append(f"Planning attempts used: {state.attempts} of {MAX_ATTEMPTS}.")
+    if error:
+        parts.append(f"The request failed: {error['message']}")
     return " ".join(parts)
