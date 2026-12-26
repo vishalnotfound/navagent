@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from ..errors import ToolInputError
-from ..geometry import Point
+from ..geometry import Point, path_length
 from ..scene import Constraints
 from ..validation import MAX_WAYPOINTS
 from . import lattice, roadmap
@@ -59,6 +59,9 @@ def generate(
         raise ToolInputError(f"unknown strategy '{strategy}'; choose one of {', '.join(STRATEGIES)}")
     if exact_clearance and extra_margin > 0:
         raise ToolInputError("exact_clearance and extra_margin exclude each other")
+    if cons.is_mission:
+        return _generate_mission(strategy, cons, num_routes=num_routes, extra_margin=extra_margin, margin=margin,
+                                 exact_clearance=exact_clearance)
     prob = PlanningProblem.from_constraints(cons, 0.0 if exact_clearance else margin + extra_margin)
     if strategy == "direct":
         raw = [[cons.start, cons.goal]]
@@ -74,6 +77,29 @@ def generate(
         wps = finalize(path, cons, prob)
         if all(wps != c.waypoints for c in out):
             out.append(Candidate(wps, strategy))
+    return out
+
+
+def _generate_mission(strategy: str, cons: Constraints, *, num_routes: int, **options) -> list[Candidate]:
+    """Plan every leg on its own and join them. Alternatives change one leg at a time, cheapest
+    change first, because a mission that detours on every leg is rarely what anyone wants."""
+    legs = []
+    for leg in cons.legs():
+        found = generate(strategy, leg, num_routes=num_routes, **options)
+        if not found:
+            return []
+        legs.append([c.waypoints for c in found])
+
+    def join(parts: Sequence[list[Point]]) -> Candidate:
+        return Candidate(parts[0][:1] + [p for part in parts for p in part[1:]], strategy)
+
+    best = [alts[0] for alts in legs]
+    changes = sorted(
+        ((path_length(alt) - path_length(best[k]), k, j) for k, alts in enumerate(legs) for j, alt in enumerate(alts) if j),
+    )
+    out = [join(best)] if best else []
+    for _, k, j in changes[: 2 * num_routes]:
+        out.append(join([*best[:k], legs[k][j], *best[k + 1:]]))
     return out
 
 
