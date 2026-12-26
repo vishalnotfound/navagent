@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:navagent:result:1.0",
+  "$id": "urn:navagent:result:1.1",
   "title": "NavAgent planning result",
   "description": "The answer to one planning request. Extra fields may be present; the required fields are always there.",
   "type": "object",
   "required": ["schema_version", "scene_id", "request", "status", "preference", "constraints_applied",
                "routes", "recommended_route_id", "attempts", "max_attempts", "explanation"],
   "properties": {
-    "schema_version": { "const": "1.0" },
+    "schema_version": { "const": "1.1" },
     "scene_id": { "type": "string", "minLength": 1 },
     "request": { "type": "string", "description": "The request exactly as received." },
     "status": { "enum": ["ok", "partial", "infeasible", "not_found", "error"] },
@@ -24,7 +24,16 @@
             "max_altitude": { "type": "number" },
             "max_distance": { "type": "number", "exclusiveMinimum": 0 },
             "clearance": { "type": "number", "minimum": 0 },
-            "obstacle_ids": { "type": "array", "items": { "type": "string" } }
+            "obstacle_ids": { "type": "array", "items": { "type": "string" } },
+            "stops": { "type": "array", "description": "Places visited in this order between start and goal.",
+              "items": { "type": "object", "required": ["id", "at", "hover_s"],
+                "properties": { "id": { "type": "string" }, "at": { "$ref": "#/$defs/point" },
+                  "over": { "type": "string", "description": "The obstacle this stop is above." },
+                  "hover_s": { "type": "number", "minimum": 0 } } } },
+            "return_to_start": { "type": "boolean" },
+            "speed": { "type": "number", "exclusiveMinimum": 0, "description": "Cruise speed in m/s." },
+            "battery_min": { "type": ["number", "null"], "description": "Minutes of flight on a full battery, or null when not set." },
+            "battery_reserve": { "type": "number", "minimum": 0, "exclusiveMaximum": 100, "description": "Percent kept in reserve." }
           } }
       ]
     },
@@ -49,7 +58,7 @@
       "type": "object", "required": ["kind", "code", "reason"],
       "properties": {
         "kind": { "enum": ["proven", "converged", "budget_exhausted"],
-                  "description": "proven: no route can exist; converged: several attempts in a row found no new corridor; budget_exhausted: all attempts were used." },
+                  "description": "proven: no route can exist; converged: several attempts in a row brought nothing new; budget_exhausted: all attempts were used." },
         "code": { "enum": ["WALL_SEPARATES_START_GOAL", "START_OR_GOAL_INVALID", "DISTANCE_LIMIT",
                            "NO_NEW_CORRIDORS", "SEARCH_BUDGET_EXHAUSTED"] },
         "reason": { "type": "string", "minLength": 10 }
@@ -76,15 +85,15 @@
                 "shortfall": { "properties": { "kind": { "const": "proven" } } } } } },
     { "if": { "properties": { "status": { "const": "not_found" } } },
       "then": { "required": ["shortfall"], "properties": { "routes": { "maxItems": 0 }, "recommended_route_id": { "type": "null" },
-                "shortfall": { "properties": { "kind": { "const": "budget_exhausted" } } } } } },
+                "shortfall": { "properties": { "kind": { "enum": ["converged", "budget_exhausted"] } } } } } },
     { "if": { "properties": { "status": { "const": "error" } } },
       "then": { "required": ["error"], "properties": { "routes": { "maxItems": 0 }, "recommended_route_id": { "type": "null" } } },
       "else": { "properties": { "constraints_applied": { "type": "object" }, "preference": { "enum": ["shortest", "clearance"] } } } }
   ],
   "$defs": {
     "point": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-    "waypoints": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 2, "maxItems": 30,
-                   "description": "Start first, goal last; straight segments between consecutive waypoints." },
+    "waypoints": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 2,
+                   "description": "Start first, then every stop in order, goal last (or the start again); straight segments. At most 30 per leg." },
     "route": {
       "type": "object",
       "required": ["id", "rank", "waypoints", "length_m", "min_clearance_m", "validation"],
@@ -94,6 +103,12 @@
         "waypoints": { "$ref": "#/$defs/waypoints" },
         "length_m": { "type": "number", "minimum": 0 },
         "min_clearance_m": { "type": "number", "minimum": 0 },
+        "duration_s": { "type": "number", "minimum": 0, "description": "Estimated flight time, including hovering." },
+        "over_battery": { "type": "boolean", "description": "True when the flight takes longer than the battery allows after the reserve." },
+        "legs": { "type": "array", "description": "Only for missions with stops or a return.",
+          "items": { "type": "object", "required": ["to", "last_waypoint", "length_m", "min_clearance_m"],
+            "properties": { "to": { "type": "string" }, "last_waypoint": { "type": "integer", "minimum": 1, "description": "Index of the waypoint where the leg ends." },
+              "length_m": { "type": "number" }, "min_clearance_m": { "type": "number" } } } },
         "validation": {
           "type": "object", "required": ["status", "checks"],
           "properties": {
