@@ -5,15 +5,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import MAX_ATTEMPTS
 from ..distinct import SeparationCache
 from ..feasibility import FeasibilityReport
+from ..flight import mission_time, usable_seconds
 from ..geometry import Point
 from ..ranking import compare_routes, rank_routes, select_distinct
-from ..scene import Constraints
+from ..scene import Constraints, scene_names
 from ..validation import ValidationReport, validate_route
 
-DUPLICATE_M = 0.25  # routes closer than this in both directions are the same route
+DUPLICATE_M = 0.25  # routes closer than this in both directions are the same route (times the scene scale)
+CONVERGED_AFTER = 4  # attempts in a row without a new distinct route: more searching is unlikely to help
+LIMITED_AFTER = 2  # the same, when the distance limit is the only thing in the way
 MAX_POOL = 40
 MAX_REJECTED_KEPT = 50
 
@@ -29,6 +31,8 @@ class PoolRoute:
     strategy: str
     attempt: int | None
     origin: str
+    request_index: int | None = None  # the earlier request that found it
+    over_battery: bool = False
 
     def to_json(self) -> dict:
         return {
@@ -53,7 +57,9 @@ class AgentState:
     rejected: list[dict] = field(default_factory=list)
     rejected_total: int = 0
     attempts: int = 0
-    max_attempts: int = MAX_ATTEMPTS
+    max_attempts: int = 12
+    stalled_attempts: int = 0
+    too_long_m: float | None = None  # shortest route found that only breaks the distance limit
     feasibility: FeasibilityReport | None = None
     feasibility_key: str | None = None
     changes: list[dict] = field(default_factory=list)
@@ -77,7 +83,30 @@ class AgentState:
         return f"C{self.route_counter}"
 
     def selection(self) -> tuple[list[PoolRoute], int | None]:
-        return select_distinct(self.pool, self.constraints.preference, self.sep_cache)
+        for r in self.pool:
+            r.over_battery = self.over_battery(r.waypoints)
+        return select_distinct(self.pool, self.constraints.preference, self.sep_cache, scale=self.constraints.scale)
+
+    def over_battery(self, wps: list[Point]) -> bool:
+        usable = usable_seconds(self.constraints)
+        return usable is not None and mission_time(wps, self.constraints) > usable
+
+    @property
+    def converged(self) -> bool:
+        """Several attempts in a row changed nothing, and it is known why: the corridors are used up,
+        or every further route is longer than the distance limit."""
+        if self.too_long_m is not None:
+            return self.stalled_attempts >= LIMITED_AFTER
+        return bool(self.pool) and self.stalled_attempts >= CONVERGED_AFTER
+
+    def note_attempt(self, reports: list[ValidationReport], new_route: bool) -> None:
+        """Keep track of whether further attempts can still help."""
+        long = [r.length_m for r in reports if r.failed_checks == ["distance"] and not r.structural_errors]
+        better = bool(long) and (self.too_long_m is None or min(long) < self.too_long_m * 0.995)
+        if long:
+            self.too_long_m = min(long + ([self.too_long_m] if self.too_long_m is not None else []))
+        # with routes in hand, a longer rejected route is not progress
+        self.stalled_attempts = 0 if new_route or (better and not self.pool) else self.stalled_attempts + 1
 
     def feasibility_current(self) -> bool:
         return self.feasibility is not None and self.feasibility_key == self.constraints.geometry_key()
@@ -94,10 +123,11 @@ class AgentState:
             strategy=strategy,
             attempt=attempt,
             origin=origin,
+            over_battery=self.over_battery(report.waypoints),
         )
         for i, other in enumerate(self.pool):
             dab, dba = self.sep_cache.get(route, other)
-            if max(dab, dba) < DUPLICATE_M:
+            if max(dab, dba) < DUPLICATE_M * self.constraints.scale:
                 if compare_routes(route, other, self.constraints.preference) < 0:  # strictly better
                     self.pool[i] = route
                     self.sep_cache.forget(other.id)
@@ -155,7 +185,7 @@ class AgentState:
         sel, _ = self.selection()
         return {
             "scene_id": self.scene_id,
-            "scene_files_available": sorted(p.name for p in self.scene_dir.glob("*.json")),
+            "scenes_available": scene_names(self.scene_dir),
             "preference": c.preference,
             "constraints": {
                 "start": list(c.start),
@@ -165,6 +195,11 @@ class AgentState:
                 "max_distance": c.max_distance,
                 "clearance": c.clearance,
                 "obstacles": [o.to_json() for o in c.obstacles],
+                "stops": [s.to_json() for s in c.stops],
+                "return_to_start": c.return_to_start,
+                "speed": c.speed,
+                "battery_min": c.battery_min,
+                "battery_reserve": c.battery_reserve,
             },
             "validated_routes": [
                 {"id": r.id, "length_m": round(r.length_m, 3), "min_clearance_m": round(r.min_clearance_m, 3), "origin": r.origin}
