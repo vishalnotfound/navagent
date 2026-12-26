@@ -53,7 +53,7 @@ def plan(
         state = _initial_state(request, scene, session, Path(scene_dir), settings, log)
         scene_id = state.scene_id
         client = llm or create_llm(settings)
-        known = (state.constraints.obstacle_ids, scene_names(state.scene_dir))
+        known = (state.constraints.obstacle_ids, scene_names(state.scene_dir), [s.id for s in state.constraints.stops])
         agent = Agent(state, client, settings, log, should_stop)
         agent.run()
         result = agent.finalize()
