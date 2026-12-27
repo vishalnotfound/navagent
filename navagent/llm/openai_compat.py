@@ -33,8 +33,8 @@ class OpenAICompatibleClient(LLMClient):
         if client is None:
             try:
                 from openai import OpenAI
-            except ImportError as exc:  # pragma: no cover - dependency listed in requirements.txt
-                raise LLMError("the 'openai' package is not installed") from exc
+            except ImportError as exc:  # pragma: no cover
+                raise LLMError("the 'openai' package is missing; install NavAgent with its 'openai' extra") from exc
             client = OpenAI(api_key=api_key or "not-needed", base_url=base_url, timeout=timeout, max_retries=0)
         self._client = client
 
