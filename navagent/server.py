@@ -142,16 +142,20 @@ class App(ThreadingHTTPServer):
         return f"http://{f'[{host}]' if ':' in host else host}:{self.server_address[1]}/"
 
     def status(self) -> dict:
-        labels = {"builtin": "Built-in planner", "openai": "OpenAI-compatible", "ollama": "Ollama"}
-        return {
-            "version": __version__,
-            "provider": self.settings.provider,
-            "max_attempts": self.settings.max_attempts,
-            "providers": [
-                {"id": p, "label": labels[p], "model": self.settings.model_name(p), "setup": self.settings.setup_hint(p)}
-                for p in PROVIDERS
-            ],
-        }
+        return app_status(self.settings)
+
+
+def app_status(settings: Settings) -> dict:
+    labels = {"builtin": "Built-in planner", "openai": "OpenAI-compatible", "ollama": "Ollama"}
+    return {
+        "version": __version__,
+        "provider": settings.provider,
+        "max_attempts": settings.max_attempts,
+        "providers": [
+            {"id": p, "label": labels[p], "model": settings.model_name(p), "setup": settings.setup_hint(p)}
+            for p in PROVIDERS
+        ],
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
