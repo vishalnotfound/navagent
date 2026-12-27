@@ -1,6 +1,0 @@
-numpy>=1.24
-openai>=2.52.0        # OpenAI-compatible endpoints (LLM_PROVIDER=openai)
-httpx>=0.25         # Ollama client (LLM_PROVIDER=ollama)
-python-dotenv>=1.0  # reads .env
-jsonschema>=4.18    # result self-check against schema/result.schema.json
-pytest>=7.4
