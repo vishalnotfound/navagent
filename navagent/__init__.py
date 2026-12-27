@@ -5,6 +5,6 @@ route generation, validation, metrics, ranking and infeasibility proofs are
 deterministic code in this package.
 """
 
-__version__ = "1.0.0"
-SCHEMA_VERSION = "1.0"
+__version__ = "1.1.0"
+SCHEMA_VERSION = "1.1"
 MAX_TOOL_RETRIES = 3
