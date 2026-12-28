@@ -45,7 +45,7 @@ def _lines(payload: bytes) -> list[dict]:
 
 
 def test_pages_are_served_with_a_strict_policy(call):
-    for path, kind in (("/", "text/html"), ("/app.js", "text/javascript"), ("/app.css", "text/css"), ("/icon.svg", "image/svg+xml")):
+    for path, kind in (("/", "text/html"), ("/app.js", "text/javascript"), ("/theme.js", "text/javascript"), ("/app.css", "text/css"), ("/icon.svg", "image/svg+xml")):
         res, body = call("GET", path)
         assert res.status == 200 and body and res.headers["Content-Type"].startswith(kind)
         assert "default-src 'self'" in res.headers["Content-Security-Policy"]
