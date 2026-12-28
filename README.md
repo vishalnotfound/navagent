@@ -45,6 +45,7 @@ a river bridge.
   time, and the drone can return to the start.
 - **Check the battery.** Set the drone's speed, battery life and reserve. Every route shows its flight time, and
   routes that fit the battery are recommended first. If none fits, NavAgent tells you.
+- **Choose the look.** Open the **…** menu and pick **Light**, **Dark**, or **Auto** to match your system.
 - **Edit the scene.** Open the **Scene** tab, then drag the start, goal, stops or obstacles in the 3D view, or type exact coordinates. NavAgent warns
   you at once when an edit makes every route impossible. An obstacle can look like a house, tree, pine or water; routes
   always keep clear of its whole box.
