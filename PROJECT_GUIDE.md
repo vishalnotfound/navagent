@@ -127,6 +127,7 @@ model cannot invent a route or a number.
 |---|---|
 | `index.html` | The layout of the page. |
 | `app.css` | Colours, spacing, light and dark mode, and the layouts for desktop, tablet and phone. |
+| `theme.js` | Applies the chosen look (light or dark) before the page is drawn. |
 | `app.js` | Everything you click: scene editing, requests, route cards, playback and export. |
 | `view3d.js` | Draws the 3D scene and the drone, moves the camera, and handles selecting and dragging. |
 | `icon.svg` | The app icon. |
