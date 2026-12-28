@@ -8,6 +8,7 @@ const trim = (v, d = 2) => String(+Number(v).toFixed(d));
 const OPEN = 1e6; // clearance reported when there is nothing to keep clear of
 const clearanceText = (v) => (v >= OPEN ? "open" : `${trim(v)} m`);
 const STORE = "navagent";
+const LOOK = "navagent.look"; // theme.js reads it too
 const DEFAULT_REQUEST = "Find three routes and recommend the shortest.";
 
 const NEW_SCENE = {
@@ -844,8 +845,26 @@ function setTab(tab) {
 }
 
 function toggleMenu(open) {
-  $("menu").hidden = !open;
+  const menu = $("menu");
+  menu.hidden = !open;
+  if (open) menu.style.maxHeight = `${innerHeight - menu.getBoundingClientRect().top - 8}px`; // small screens scroll it
   $("menu-button").setAttribute("aria-expanded", String(open));
+}
+
+/** "light", "dark", or "auto" to follow the system. */
+function setLook(look) {
+  const root = document.documentElement;
+  root.classList.add("switching"); // everything changes at once instead of fading piece by piece
+  if (look === "auto") delete root.dataset.theme; else root.dataset.theme = look;
+  try { localStorage.setItem(LOOK, look); } catch { /* storage is off */ }
+  showLook();
+  view.readColors();
+  requestAnimationFrame(() => root.classList.remove("switching"));
+}
+
+function showLook() {
+  const look = document.documentElement.dataset.theme ?? "auto";
+  document.querySelectorAll("[data-look]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.look === look)));
 }
 
 function bind() {
@@ -893,6 +912,8 @@ function bind() {
     const action = e.target.dataset.do;
     if (action) { toggleMenu(false); await MENU[action](); }
   }));
+  document.querySelectorAll("[data-look]").forEach((b) => b.addEventListener("click", () => setLook(b.dataset.look)));
+  showLook();
   $("file").addEventListener("change", exclusive(async (e) => {
     const [file] = e.target.files;
     e.target.value = "";
@@ -901,6 +922,7 @@ function bind() {
   $("provider").addEventListener("change", (e) => { app.reader = e.target.value; remember(); });
 
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".menu")) toggleMenu(false); });
+  addEventListener("resize", () => toggleMenu(!$("menu").hidden)); // an open menu keeps fitting the window
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { toggleMenu(false); if (!$("ask").open) select(null); }
     const typing = e.target.closest("input:not([type=range], [type=checkbox]), textarea, select, dialog");
