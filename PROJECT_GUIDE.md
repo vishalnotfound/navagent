@@ -43,7 +43,7 @@ model cannot invent a route or a number.
 │   ├── schema/            format of the result
 │   └── web/               the page you see in the browser
 ├── tests/                 automated tests
-├── docs/                  screenshot for the README
+├── docs/                  demo and screenshots for the README
 ├── run.bat                sets up and starts the app on Windows
 ├── run.sh                 sets up and starts the app on macOS and Linux
 ├── README.md              how to install and use the app
