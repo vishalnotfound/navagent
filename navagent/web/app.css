@@ -1,7 +1,7 @@
 /* The scene fills the window; one card floats over it. Greys carry everything except the chosen route
    and the main action, which are blue. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light dark; /* follows the system unless the user picks a look */
   --card: light-dark(#ffffff, #1a1b1e);
   --field: light-dark(#f2f3f5, #27292d);
   --press: light-dark(#e6e8eb, #33363b);
@@ -30,6 +30,9 @@
   --leaf: light-dark(#bccdb2, #4c6149);
   --pine: light-dark(#9fb8a3, #38513f);
 }
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+:root.switching * { transition: none !important; }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
@@ -93,9 +96,10 @@ header { display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 1
 .title select:hover { background-color: var(--field); }
 .title option { font-size: 15px; font-weight: 400; background: var(--card); }
 .menu { position: relative; }
-#menu { min-width: 190px; position: absolute; right: 0; top: calc(100% + 6px); display: grid; background: var(--card); border-radius: 14px; padding: 6px; box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgb(0 0 0 / .22); }
-#menu button { background: none; text-align: left; }
-#menu button:hover:not(:disabled) { background: var(--field); }
+#menu { min-width: 190px; overflow-y: auto; scrollbar-width: thin; position: absolute; right: 0; top: calc(100% + 6px); display: grid; background: var(--card); border-radius: 14px; padding: 6px; box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgb(0 0 0 / .22); }
+#menu > button { background: none; text-align: left; }
+#menu > button:hover:not(:disabled) { background: var(--field); }
+#menu .segments { margin-bottom: 6px; }
 .tabs { margin: 0 16px 6px; }
 #card > section { flex: 1; min-height: 0; }
 #plan-panel { display: flex; flex-direction: column; }
