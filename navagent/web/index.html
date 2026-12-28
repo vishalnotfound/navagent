@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>NavAgent</title>
 <link rel="icon" href="/icon.svg">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body data-tab="plan">
@@ -19,8 +20,11 @@
     <header>
       <label class="title"><span class="sr">Scene</span><select id="scene-select"></select></label>
       <div class="menu">
-        <button id="menu-button" class="round" aria-label="Scene menu" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg></button>
+        <button id="menu-button" class="round" aria-label="Menu" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg></button>
         <div id="menu" hidden>
+          <div class="segments" role="group" aria-label="Appearance">
+            <button data-look="auto" title="Same as your system">Auto</button><button data-look="light">Light</button><button data-look="dark">Dark</button>
+          </div>
           <button data-do="new">New scene</button>
           <button data-do="rename">Rename scene</button>
           <button data-do="copy">Save as a copy</button>
