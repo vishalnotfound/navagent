@@ -3,7 +3,11 @@
 Plan safe drone routes through 3D scenes by saying what you need: "Find three routes and recommend the
 shortest", "Visit the library and the hotel, then return to start", "My battery lasts 12 minutes".
 
-![NavAgent showing a round trip with a stop through a city block](docs/screenshot.jpg)
+![Demo: a typed request gives three routes, then the drone flies the best one through five stops in a flooded town](docs/demo.gif)
+
+| City block, dark | Forest, light |
+|---|---|
+| ![A round trip with a stop through a city block, in the dark look](docs/screenshot.jpg) | ![Three routes between the trees of a forest, in the light look](docs/forest.jpg) |
 
 NavAgent runs on your computer and opens in your browser. It works offline with its built-in planner. You can
 also connect an OpenAI-compatible model or a local Ollama model to read freer wording.
