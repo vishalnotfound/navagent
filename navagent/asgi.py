@@ -16,7 +16,7 @@ from .config import PROVIDERS, load_settings
 from .errors import Cancelled
 from .feasibility import analyze
 from .server import (MAX_BODY, MAX_PLANS, STREAMED_EVENTS, WEB, ApiError, SceneLibrary,
-                     app_status, read_scene)
+                     app_status, read_scene, stop_order)
 
 
 @asynccontextmanager
@@ -90,6 +90,11 @@ def delete(key: str):
 @app.post("/api/check")
 def check(body: dict = Depends(json_body)):
     return analyze(read_scene(body.get("scene")).constraints).to_json()
+
+
+@app.post("/api/order")
+def order(body: dict = Depends(json_body)):
+    return stop_order(read_scene(body.get("scene")))
 
 
 @app.post("/api/plan")
