@@ -160,3 +160,13 @@ def test_a_scene_keeps_its_mission(call):
     saved = entry["scene"]
     assert saved["stops"] == [{"id": "O1", "over": "O1", "hover_s": 5.0}, {"id": "Gate", "at": [8.0, 1.0, 2.0], "hover_s": 0.0}]
     assert {k: saved[k] for k in list(mission)[1:]} == {k: v for k, v in mission.items() if k != "stops"}
+
+
+def test_stops_are_put_in_the_best_order(call):
+    scene = json.loads((SAMPLE_SCENES / "flooded-town.json").read_text(encoding="utf-8"))
+    best = [s["id"] for s in scene["stops"]]
+    res, payload = call("POST", "/api/order", {"scene": {**scene, "stops": scene["stops"][::-1]}})
+    answer = json.loads(payload)
+    assert res.status == 200 and answer["order"] == best and answer["saved_m"] > 0
+    assert json.loads(call("POST", "/api/order", {"scene": scene})[1]) == {"order": best, "saved_m": 0.0}
+    assert call("POST", "/api/order", {"scene": {}})[0].status == 400
