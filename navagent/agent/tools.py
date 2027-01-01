@@ -15,7 +15,7 @@ from ..feasibility import analyze
 from ..flight import mission_time
 from ..llm.base import ToolCall
 from ..nl import interpret
-from ..planning import STRATEGIES, generate
+from ..planning import STRATEGIES, best_order, generate
 from ..scene import (
     Constraints,
     PREFERENCES,
@@ -105,6 +105,8 @@ def tool_specs(max_attempts: int = 12) -> list[dict]:
                 "stops_first": {"type": "boolean", "description": "Put add_stops before the stops already planned."},
                 "stops": {"type": "array", "items": _STOP, "description": "Replace the whole list of stops; [] removes them all."},
                 "remove_stop_ids": {"type": "array", "items": {"type": "string"}},
+                "optimize_order": {"type": "boolean", "description": "Put all stops in the order that makes the flight "
+                                   "shortest. Worked out exactly; never work out an order yourself."},
                 "hover_s": {"type": "number", "description": "Seconds to hover at every stop."},
                 "return_to_start": {"type": "boolean", "description": "Fly back to the start after the goal."},
                 "speed": {"type": "number", "description": "Cruise speed in m/s."},
@@ -298,6 +300,7 @@ class ToolBox:
             "preference", "max_altitude", "max_distance", "clearance", "start", "goal",
             "obstacles_from_scene", "load_scene", "add_obstacles", "remove_obstacle_ids", "add_stops", "stops_first",
             "stops", "remove_stop_ids", "hover_s", "return_to_start", "speed", "battery_min", "battery_reserve",
+            "optimize_order",
         }
         unknown = sorted(set(args) - allowed)
         if unknown:
@@ -355,6 +358,14 @@ class ToolBox:
             if new.stops != old.stops and not (changes and changes[0]["field"] == "scene"):
                 changes.append({"field": "stops", "from": [s.id for s in old.stops], "to": [s.id for s in new.stops],
                                 "source": ", ".join(s.id for s in new.stops) or "none"})
+            if args.get("optimize_order") is not None:
+                if not isinstance(args["optimize_order"], bool):
+                    raise ToolInputError("optimize_order must be true or false")
+                if args["optimize_order"] and len(new.stops) > 1:
+                    found = best_order(new)
+                    changes.append({"field": "stop_order", "from": [s.id for s in new.stops], "to": [s.id for s in found.stops],
+                                    "saved_m": None if found.saved_m is None else round(found.saved_m, 1)})
+                    new = replace(new, stops=found.stops)
             if args.get("return_to_start") is not None:
                 back = args["return_to_start"]
                 if not isinstance(back, bool):
@@ -375,7 +386,7 @@ class ToolBox:
             raise ToolInputError(str(exc)) from None
 
         # Two scenes can use identical obstacle IDs for different boxes.
-        changes = [c for c in changes if c["from"] != c["to"] or c["field"] == "scene"
+        changes = [c for c in changes if c["from"] != c["to"] or c["field"] in ("scene", "stop_order")
                    or (c["field"] == "obstacles" and old.obstacles != new.obstacles)
                    or (c["field"] == "stops" and old.stops != new.stops)]
         return new, changes
@@ -614,7 +625,7 @@ class ToolBox:
         if intents.keys() & {"load_scene", "obstacles_from_scene", "remove_obstacle_ids", "add_obstacles"}:
             if set(expected.obstacles) != set(actual.obstacles):
                 conflicts.append("Apply the requested obstacle IDs and box coordinates.")
-        if intents.keys() & {"add_stops", "stops", "remove_stop_ids", "hover_s"}:
+        if intents.keys() & {"add_stops", "stops", "remove_stop_ids", "hover_s", "optimize_order"}:
             places = [[(s.over or s.at, s.hover_s) for s in c.stops] for c in (expected, actual)]
             if places[0] != places[1]:
                 wanted = json.dumps([s.to_json() for s in expected.stops])
@@ -629,6 +640,7 @@ class ToolBox:
         implied = {
             "obstacles": {"obstacles_from_scene", "remove_obstacle_ids", "add_obstacles", "load_scene"},
             "scene": {"load_scene"},
+            "stop_order": {"optimize_order"},
             "stops": {"add_stops", "stops", "remove_stop_ids", "hover_s", "load_scene", "remove_obstacle_ids", "obstacles_from_scene"},
         }
         for ch in st.changes:
