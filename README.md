@@ -46,7 +46,8 @@ a river bridge.
 - **Ask.** Each request builds on the previous one, so "now find the safest route" keeps earlier limits. If part
   of a request was not understood, the answer says so.
 - **Plan missions.** Add up to 12 stops, in order: a point, or the space above an obstacle. Each can have a hover
-  time, and the drone can return to the start.
+  time, and the drone can return to the start. Say "in any order", or press **Best order** in the **Scene** tab, and
+  NavAgent puts the stops in the order that makes the flight shortest, counting the detours around obstacles.
 - **Check the battery.** Set the drone's speed, battery life and reserve. Every route shows its flight time, and
   routes that fit the battery are recommended first. If none fits, NavAgent tells you.
 - **Choose the look.** Open the **…** menu and pick **Light**, **Dark**, or **Auto** to match your system.
@@ -66,6 +67,7 @@ find one, it says that instead.
 | To change | Say, for example |
 |---|---|
 | Stops | "Visit the Mall, then the Clinic", "Hover 20 s at each stop", "Skip the Clinic" |
+| Order of the stops | "Visit the Mall, the Clinic and the School in any order", "Put the stops in the best order" |
 | Return | "Round trip", "One way" |
 | Drone | "Fly at 8 m/s", "My battery lasts 12 minutes", "Keep 30% reserve" |
 | Limits | "Limit altitude to 21 m", "Keep 4 m clearance", "Set the distance limit to 1.2 km" |
