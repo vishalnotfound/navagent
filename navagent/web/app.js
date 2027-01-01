@@ -267,6 +267,7 @@ function nameField(kind, list, item, rename) {
 function renderStops() {
   const list = app.scene.stops, action = (text, run, props = {}) => h("button", { type: "button", class: "quiet", onclick: run, ...props }, text);
   $("stop-count").textContent = list.length || "";
+  $("best-order").hidden = list.length < 2;
   $("stops").replaceChildren(...list.map((stop, i) => {
     const find = (s) => s.stops.find((t) => t.id === stop.id), at = stopPoint(app.scene, stop);
     const move = (by) => edit((s) => { s.stops.splice(i + by, 0, ...s.stops.splice(i, 1)); });
@@ -284,6 +285,24 @@ function renderStops() {
   }));
   if (!list.length) $("stops").append(h("li", { class: "empty" }, "None. Add places to visit between start and goal, in order."));
 }
+
+/** Put the stops in the order that makes the flight shortest. */
+async function sortStops() {
+  const asked = clone(app.scene);
+  const button = $("best-order"), text = button.textContent;
+  button.disabled = true;
+  button.textContent = "Working…"; // a few seconds in a busy scene
+  try {
+    const { order, saved_m } = await api("/api/order", { scene: asked });
+    if (!same(asked, app.scene)) return toast("The scene changed in the meantime. Try again.");
+    edit((s) => s.stops.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)));
+    toast(orderText(saved_m));
+  } finally {
+    button.disabled = false;
+    button.textContent = text;
+  }
+}
+const orderText = (saved) => (saved === 0 ? "The stops were already in the best order" : `Best order for the stops${saved === null ? "" : `, ${trim(saved, 1)} m shorter`}`);
 
 /** Give a stop fixed coordinates; from then on it no longer follows an obstacle. */
 function fixStop(stop, p) {
@@ -483,6 +502,7 @@ function changeText(c) {
   if (c.field === "scene") return `Scene: ${c.to}`;
   if (c.field === "preference") return c.to === "clearance" ? "Ranked by clearance" : "Ranked by length";
   if (c.field === "stops") return c.to.length ? `Stops: ${c.to.join(", ")}` : "No stops";
+  if (c.field === "stop_order") return orderText(c.saved_m);
   if (c.field === "return_to_start") return c.to ? "Return to start" : "End at the goal";
   if (c.from === null || CHANGE_UNITS[c.field]) return `${CHANGE_LABELS[c.field]} ${c.from === null ? "" : `${trim(c.from)} → `}${trim(c.to)} ${CHANGE_UNITS[c.field]}`;
   return `${CHANGE_LABELS[c.field]} ${Array.isArray(c.to) ? `(${c.to.map((v) => trim(v)).join(", ")})` : `${trim(c.from)} → ${trim(c.to)} m`}`;
@@ -685,9 +705,11 @@ function headline(r) {
 function renderSuggestions() {
   const s = app.scene;
   const top = Math.max(s.start[2], s.goal[2], ...s.stops.map((t) => stopPoint(s, t)[2])), cap = Math.round(top + (Math.min(s.max_altitude, s.bounds.max[2]) - top) * 0.4);
+  const sorted = app.turns[app.active]?.result?.constraint_changes?.some((c) => c.field === "stop_order");
   const ideas = [
     app.turns.length ? null : DEFAULT_REQUEST,
     s.preference === "clearance" ? "Find the shortest route" : "Find the safest route",
+    s.stops.length > 2 && !sorted ? "Visit the stops in the best order" : null,
     s.stops.length ? (s.return_to_start ? null : "Return to start afterwards") : visitIdea(s),
     cap > top && cap < s.max_altitude ? `Limit altitude to ${cap} m` : null,
     `Keep ${trim(s.clearance ? s.clearance * 1.5 : 1, 1)} m clearance`,
@@ -906,6 +928,7 @@ function bind() {
   $("add-obstacle").addEventListener("click", () => addObstacle());
   for (const id of ["ends-form", "limits-form", "drone-form"]) $(id).addEventListener("submit", (e) => e.preventDefault());
   $("add-stop").addEventListener("click", () => addStop());
+  $("best-order").addEventListener("click", guarded(sortStops));
   $("return").addEventListener("change", (e) => edit((s) => { s.return_to_start = e.target.checked; }));
   $("menu-button").addEventListener("click", () => toggleMenu($("menu").hidden));
   $("menu").addEventListener("click", exclusive(async (e) => {
