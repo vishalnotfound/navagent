@@ -118,6 +118,7 @@ model cannot invent a route or a number.
 | `problem.py` | Prepares the space where the drone may fly. |
 | `roadmap.py` | Finds short routes around obstacle corners (visibility graph). |
 | `lattice.py` | Searches a 3D grid for short routes (A*) or for the most open ones. |
+| `order.py` | Finds the best order for the stops: the travelling salesman problem, solved exactly for up to 12 stops. |
 | `refine.py` | Shortens and tidies the routes that were found. |
 | `__init__.py` | Lists what the rest of the app can import from this folder. |
 
@@ -152,6 +153,7 @@ Run them all with `python -m pytest`. They need no internet connection.
 | `conftest.py` | Nothing itself: it holds helpers shared by the tests. |
 | `test_agent.py` | Whole requests, from the text to the result. |
 | `test_missions.py` | Stops, return to start, flight time and battery. |
+| `test_order.py` | The best order for the stops, compared with trying every order. |
 | `test_llm_and_nl.py` | Reading requests and connecting to models. |
 | `test_planning_feasibility.py` | Finding, comparing and ranking routes, and proving when none exist. |
 | `test_geometry_validation.py` | Distances and route checks. |
