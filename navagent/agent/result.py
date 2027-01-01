@@ -71,6 +71,10 @@ def _fmt_change(c: dict) -> str:
     label = _LABELS.get(f, f)
     if f == "stops":
         return f"stops: {c['source']}"
+    if f == "stop_order":
+        saved = c["saved_m"]
+        return f"best order for the stops: {', '.join(c['to'])}" + (
+            "" if saved is None else f" ({saved:g} m shorter)" if saved else " (as it was)")
     if f == "return_to_start":
         return "return to the start" if c["to"] else "end at the goal"
     if isinstance(c["to"], float):
