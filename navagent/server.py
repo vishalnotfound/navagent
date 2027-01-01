@@ -24,6 +24,7 @@ from .agent.session import write_json
 from .config import PROVIDERS, Settings, home_dir
 from .errors import Cancelled, MalformedInputError
 from .feasibility import analyze
+from .planning import best_order
 from .scene import Scene, parse_scene, scene_index, slug
 
 PACKAGE = Path(__file__).resolve().parent
@@ -158,6 +159,12 @@ def app_status(settings: Settings) -> dict:
     }
 
 
+def stop_order(scene: Scene) -> dict:
+    """The best order for the stops of a scene, and how much shorter it is than the one it has."""
+    found = best_order(scene.constraints)
+    return {"order": [s.id for s in found.stops], "saved_m": None if found.saved_m is None else round(found.saved_m, 1)}
+
+
 class Handler(BaseHTTPRequestHandler):
     server: App
     protocol_version = "HTTP/1.1"
@@ -172,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self) -> None:
-        self._dispatch({"/api/plan": self._plan, "/api/check": self._check, "/api/scenes": self._save_scene})
+        self._dispatch({"/api/plan": self._plan, "/api/check": self._check, "/api/order": self._order, "/api/scenes": self._save_scene})
 
     def do_DELETE(self) -> None:
         key = self._path().removeprefix("/api/scenes/")
@@ -245,6 +252,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _check(self) -> None:
         self._json(analyze(read_scene(self._body().get("scene")).constraints).to_json())
+
+    def _order(self) -> None:
+        self._json(stop_order(read_scene(self._body().get("scene"))))
 
     def _plan(self) -> None:
         """Stream progress events and then the outcome, one JSON object per line."""
