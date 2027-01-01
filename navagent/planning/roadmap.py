@@ -133,7 +133,7 @@ def _enters_box(A: np.ndarray, B: np.ndarray, lo: np.ndarray, hi: np.ndarray) ->
     return near <= far + 1e-9
 
 
-def _dijkstra(n: int, I, J, W, s: int, g: int) -> list[int] | None:
+def shortest_path(n: int, I, J, W, s: int, g: int) -> list[int] | None:
     adj: list[list[tuple[int, float]]] = [[] for _ in range(n)]
     for i, j, w in zip(I.tolist(), J.tolist(), W.tolist()):
         adj[i].append((j, w))
@@ -208,7 +208,7 @@ def plan(
     for k in range(num_routes):
         refs = list(avoid) + found if k > 0 else []
         if not refs:
-            idx = _dijkstra(len(nodes), I, J, L, 0, 1)
+            idx = shortest_path(len(nodes), I, J, L, 0, 1)
             if idx is None:
                 break
             found.append(refine([tuple(float(v) for v in nodes[i]) for i in idx], prob.segment_ok, prob.clamp))
@@ -219,7 +219,7 @@ def plan(
             near_nodes = _near(nodes, refs, radius, ends).astype(float)
             near_mid = _near(mids, refs, radius, ends).astype(float)
             W = L * (1.0 + PENALTY * (near_nodes[I] + near_nodes[J] + near_mid) / 3.0)
-            idx = _dijkstra(len(nodes), I, J, W, 0, 1)
+            idx = shortest_path(len(nodes), I, J, W, 0, 1)
             if idx is None:
                 continue
             raw = [tuple(float(v) for v in nodes[i]) for i in idx]
