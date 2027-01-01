@@ -42,6 +42,10 @@ _VISIT = (r"(?:visit(?:ing)?|inspect(?:ing)?|(?:fly|flying|pass|passing|go|going
 _GO = r"(?:(?:fly|go|travel|get|head|continue)\s+(?:on\s+)?to|reach)"
 _THEN = r"(?:\s+(?:first|next|afterwards?))?(?:\s*[,;&]\s*|\s+)(?:(?:and|then|also|finally|before|after\s+that|afterwards?)\s+)*"
 
+_STOPS = r"(?:stops|places|points|check\s?points|waypoints)"
+_BEST = r"(?:any|whatever|whichever|best|optimal|optimum|optimi[sz]ed|ideal|smartest|shortest|quickest|fastest|(?:most\s+)?efficient)"
+_ALL = r"(?:(?:all|of|the|my|these|those|them|every|each|both|other|\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+)*"
+
 # words that ask for nothing beyond what the app does anyway
 _FILLER = set("""
 a an the this that these those it its them there here i we you me us my our your
@@ -95,6 +99,7 @@ class _Reader:
     # ------------------------------------------------------------------ parts
 
     def read(self) -> dict[str, Any]:
+        self._order()
         self._time()
         self._removed_stops()
         self._return()
@@ -108,6 +113,29 @@ class _Reader:
         self.take(rf"\bavoid(?:ing)?\s+(?:the\s+|all\s+)?(?:obstacles?|buildings?|{_any_of(self.obstacles)})(?=\s*(?:$|[|,;.!]))")
         self.take(r"\bhow\s+long\s+(?:will|does|would|is)\s+(?:it|that|this|the\s+(?:flight|trip|route|mission))(?:\s+take)?\b")
         return self.out
+
+    def _order(self) -> None:
+        """Runs first: "the shortest order" says nothing about which route to prefer."""
+        of_stops = rf"(?:\s+(?:of|for|to\s+(?:visit|fly|do))\s+{_ALL}(?:{_STOPS}|them|it)\b)?"
+        keep = (
+            rf"\b(?:do(?:n't|\s+not)|never|without)\s+(?:re-?order(?:ing)?|re-?arrang(?:e|ing)|chang(?:e|ing)|optimi[sz](?:e|ing))\s+{_ALL}(?:{_STOPS}|order)\b{of_stops}",
+            rf"\b(?:keep\s+)?(?:in\s+)?(?:this|that|the\s+(?:same|given|current))\s+order\b{of_stops}",
+        )
+        best = (
+            rf"\b(?:(?:put|place|arrange|visit|do)\s+{_ALL}(?:{_STOPS}|them)\s+)?(?:(?:in|find|use|pick|choose|plan|work\s+out|figure\s+out|calculate|compute|get|show|what(?:'s|\s+is))\s+(?:me\s+)?)?(?:the\s+|an?\s+)?{_BEST}"
+            rf"\s+(?:possible\s+)?(?:(?:visiting|stop|flying)\s+)?(?:order|sequence)\b{of_stops}(?:\s+(?:is\s+{_BEST}|you\s+(?:like|want)|possible|works))?",
+            rf"\b(?:re-?order|re-?arrange|optimi[sz]e|sort)\s+{_ALL}(?:{_STOPS}|order|sequence)\b{of_stops}",
+            rf"\b(?:the\s+)?order{of_stops}\s+(?:does(?:n't|\s+not)\s+matter|is(?:n't|\s+not)\s+important|is\s+up\s+to\s+you)\b",
+        )
+        for pattern in (*keep, *best):
+            # leaves no mark, so "visit in any order the Hotel and the Library" still reads as one list
+            while m := re.search(pattern, self.t):
+                self.t = f"{self.t[:m.start()]} {self.t[m.end():]}"
+                if pattern in best:
+                    self.out["optimize_order"] = True
+        self.t = " ".join(self.t.split())
+        if self.stops:  # every planned stop is visited anyway
+            self.take(rf"\b(?:{_VISIT}|through|past|over|to)\s+{_ALL}(?:{_STOPS}|them(?:\s+all)?|(?:every|each)\s+(?:stop|place|point))(?![a-z0-9])(?!\s*\(?\s*-?\d)")
 
     def _time(self) -> None:
         lead = r"(?:\b(?:set\s+|use\s+)?(?:(?:the|a)\s+)?(?:(?:cruise|cruising|max(?:imum)?|flight|top)\s+)?speed" + FILL + r"|\b(?:at|with)\s+(?:a\s+speed\s+of\s+)?|\bfly\s+)?"
@@ -331,6 +359,8 @@ def unread_parts(request: str, known_obstacle_ids: Iterable[str] = (), known_sce
     m = reader.take(rf"\b(\d+|{'|'.join(_COUNTS)})\s+(?:[a-z]+\s+){{0,2}}(?:routes?|paths?|options?|alternatives?|ways?)\b")
     if m and int(_COUNTS.get(m[1], 0) or (m[1] if m[1].isdigit() else 0)) > 3:
         notes.append("NavAgent shows at most three routes.")
+    if found.get("optimize_order") and not (reader.stops or found.get("stops") or found.get("add_stops")):
+        notes.append("There are no stops to put in order.")
     left = reader.leftovers()
     if left:
         quoted = ", ".join(f'"{p}"' for p in left)
