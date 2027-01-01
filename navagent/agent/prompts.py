@@ -15,7 +15,8 @@ Work on each request like this:
 fields the user changed; everything else is kept from the current state. Requests can name another scene from \
 scenes_available (obstacles_from_scene takes just its obstacles, load_scene switches to it). "shortest" and \
 "greatest clearance" or "safest" set the preference. Places to visit, fly over or inspect are stops (add_stops: \
-"over" for an obstacle, "at" for coordinates); "come back" sets return_to_start. The generator then plans every leg.
+"over" for an obstacle, "at" for coordinates); "come back" sets return_to_start. \
+"In any order" or "the best order" sets optimize_order. The generator then plans every leg.
 2. Call check_feasibility. If infeasibility is proven, call finish: do not search. If it reports tight_passages \
 (a gap exactly as wide as the clearance allows), add a generate_routes call with exact_clearance=true: touching \
 the clearance is valid, but the default planners keep a small safety margin and cannot pass such a gap.
