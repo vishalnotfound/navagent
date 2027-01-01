@@ -50,7 +50,7 @@ _STRATEGY_NAMES = {"direct": "straight line", "visibility_graph": "visibility gr
                    "max_clearance": "maximum-clearance planner"}
 
 _INTENT_NAMES = {"max_altitude": "altitude limit", "max_distance": "distance limit", "add_stops": "stops",
-                 "stops_first": "order of the stops", "remove_stop_ids": "stops", "battery_min": "battery life",
+                 "stops_first": "order of the stops", "optimize_order": "best order for the stops", "remove_stop_ids": "stops", "battery_min": "battery life",
                  "hover_s": "hovering", "load_scene": "scene", "obstacles_from_scene": "obstacles",
                  "add_obstacles": "obstacles", "remove_obstacle_ids": "obstacles", "return_to_start": "return to the start"}
 
